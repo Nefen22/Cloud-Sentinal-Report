@@ -1,0 +1,113 @@
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Phân tích yêu cầu}
+\label{sec:requirements}
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+%------------------------------------------------------------------------------
+\subsection{Tác nhân và kịch bản sử dụng}
+
+\paragraph{Tác nhân.}
+\begin{itemize}
+  \item \textbf{Người vận hành (operator)}: quản trị viên một hoặc vài máy ảo; đăng nhập dashboard bằng API token,
+  xem sự cố, tìm kiếm IoC, bấm phân tích ngay.
+  \item \textbf{Kẻ tấn công}: không có quyền vào hệ thống nhưng tạo ra dòng log (dò mật khẩu SSH, quét đường dẫn web),
+  và có thể chèn nội dung tuỳ ý vào log.
+  \item \textbf{Nút suy luận}: dịch vụ vLLM trên Kaggle, chỉ nhận request có API key.
+  \item \textbf{Kênh cảnh báo}: Discord hoặc Slack, nhận tin nhắn qua webhook.
+\end{itemize}
+
+\paragraph{Kịch bản chính.}
+\begin{enumerate}[label=K\arabic*.]
+  \item Định kỳ (mặc định 60 giây), backend đọc cửa sổ log mới. Nếu cửa sổ đã được đánh giá, bỏ qua.
+  Nếu mới, gửi tới LLM, lưu sự cố, đẩy lên dashboard, cảnh báo nếu mức độ cao.
+  \item Người vận hành bấm \textbf{Run analysis now} để buộc đánh giá ngay, kể cả khi cửa sổ không đổi.
+  \item Người vận hành tìm theo IP, tài khoản, đường dẫn, hoặc lọc theo mức độ trong bảng Forensics.
+  \item Người vận hành mở phần \emph{Show sanitized logs} của một sự cố để xem chính xác đoạn log mà LLM đã đọc.
+\end{enumerate}
+
+%------------------------------------------------------------------------------
+\subsection{Yêu cầu chức năng}
+
+\begin{table}[h!]
+\centering
+\caption{Yêu cầu chức năng}
+\label{tab:fr}
+\footnotesize
+\begin{tabularx}{\textwidth}{c X}
+\toprule
+\textbf{Mã} & \textbf{Yêu cầu} \\
+\midrule
+FR1 & Đọc tối đa $N$ dòng cuối (mặc định 25) của mỗi file log, chỉ đọc tối đa \code{TAIL_BYTES} byte cuối (mặc định 16\,KB). \\
+FR2 & Xoá thông tin nhạy cảm trong mỗi dòng trước mọi xử lý khác; giữ lại địa chỉ IP nguồn vì đó là IoC. \\
+FR3 & Tính băm SHA-256 của cửa sổ đã làm sạch; không gọi LLM nếu băm đã có trong CSDL (trừ khi bị buộc). \\
+FR4 & Gửi cửa sổ log và số liệu máy chủ tới API \code{/v1/chat/completions}; yêu cầu đầu ra JSON theo lược đồ. \\
+FR5 & Kiểm tra đầu ra bằng lược đồ chặt: 4 loại mối đe doạ, 4 mức độ, không trường thừa, giới hạn độ dài. \\
+FR6 & Lưu sự cố (kèm log đã làm sạch, băm, độ trễ) vào SQLite. \\
+FR7 & Đẩy sự cố mới tới mọi dashboard đang mở qua SSE. \\
+FR8 & Gửi webhook Discord hoặc Slack khi mức độ là \code{HIGH} hoặc \code{CRITICAL}. \\
+FR9 & Cung cấp API: health, readiness, trạng thái LLM, đăng nhập/đăng xuất, dashboard, tìm kiếm sự cố, kích hoạt phân tích, SSE. \\
+FR10 & Thu thập số liệu máy chủ: tải CPU, RAM, uptime, và metadata đám mây (OCI IMDSv2, có giá trị dự phòng). \\
+FR11 & Dashboard web: đăng nhập, số liệu, trạng thái nút LLM, dòng thời gian sự cố, bảng Forensics có tìm kiếm và lọc. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+%------------------------------------------------------------------------------
+\subsection{Yêu cầu phi chức năng}
+
+\begin{table}[h!]
+\centering
+\caption{Yêu cầu phi chức năng}
+\label{tab:nfr}
+\footnotesize
+\begin{tabularx}{\textwidth}{c L{3.2cm} X}
+\toprule
+\textbf{Mã} & \textbf{Thuộc tính} & \textbf{Yêu cầu} \\
+\midrule
+NFR1 & An toàn thực thi & Backend không có đường thực thi lệnh hệ điều hành. Đầu ra LLM chỉ là dữ liệu. \\
+NFR2 & Riêng tư & Không gửi bí mật ra khỏi máy chủ; CSDL chỉ lưu log đã làm sạch. \\
+NFR3 & Kiểm soát truy cập & Mọi route dữ liệu cần API token; production bắt buộc token $\geq$ 16 ký tự; giới hạn tần suất đăng nhập và kích hoạt. \\
+NFR4 & Environment parity & Cùng bản build chạy trên laptop và máy ảo đám mây; chỉ khác biến môi trường. Cấu hình sai phải làm tiến trình dừng ngay khi khởi động. \\
+NFR5 & Tiết kiệm tài nguyên & Đọc log với chi phí bộ nhớ và I/O cố định; không gọi GPU cho cửa sổ trùng; không gửi request song song cho cùng một lần phân tích. \\
+NFR6 & Chịu lỗi & Thử lại lỗi tạm thời (mạng, HTTP 429, 5xx) với backoff; không thử lại lỗi do dữ liệu (4xx, sai lược đồ). Lỗi webhook không ảnh hưởng tới việc lưu sự cố. \\
+NFR7 & Quan sát được & Log có cấu trúc JSON; mỗi request HTTP có \code{X-Request-ID}; endpoint \code{/healthz} và \code{/readyz}. \\
+NFR8 & Kiểm thử được & Các thành phần nhận phụ thuộc qua tham số (fetch, sleep, repository) để kiểm thử không cần mạng hay GPU. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+%------------------------------------------------------------------------------
+\subsection{Ràng buộc hạ tầng}
+
+\begin{itemize}
+  \item \textbf{Nút suy luận}: Kaggle Notebook, GPU NVIDIA T4 (16\,GB, không hỗ trợ BF16), phiên tối đa 12 giờ,
+  không có IP công khai. URL tunnel đổi sau mỗi phiên.
+  \item \textbf{Nút thu thập}: máy ảo CPU nhỏ (thiết kế cho OCI \code{VM.Standard.A1.Flex}, ARM64) hoặc laptop.
+  Không có GPU. Node.js 22 trở lên.
+  \item \textbf{Mạng}: chỉ kết nối ra ngoài từ cả hai phía; nút thu thập gọi tới nút suy luận qua HTTPS.
+  \item \textbf{Chi phí}: dùng tài nguyên miễn phí (Kaggle GPU quota, OCI Always Free, Cloudflare Quick Tunnel).
+\end{itemize}
+
+%------------------------------------------------------------------------------
+\subsection{Mô hình mối đe doạ}
+
+Bảng \ref{tab:threats} tóm tắt các mối đe doạ đối với chính Cloud Sentinel và biện pháp tương ứng.
+
+\begin{table}[h!]
+\centering
+\caption{Mô hình mối đe doạ đối với Cloud Sentinel}
+\label{tab:threats}
+\footnotesize
+\begin{tabularx}{\textwidth}{L{4.2cm} X}
+\toprule
+\textbf{Mối đe doạ} & \textbf{Biện pháp} \\
+\midrule
+Prompt injection qua nội dung log & Không có đường thực thi; lược đồ đầu ra chặt; giới hạn độ dài trường; dashboard hiển thị bằng \code{textContent}. \\
+Rò rỉ bí mật trong log ra nút suy luận & Làm sạch bằng regex trên máy chủ trước khi gửi và trước khi lưu. \\
+Truy cập trái phép vào dashboard/API & API token so sánh thời gian hằng; cookie \code{HttpOnly}, \code{SameSite=Strict}; giới hạn 10 lần đăng nhập/phút. \\
+Lạm dụng nút GPU công khai qua tunnel & vLLM \code{--api-key}; vLLM chỉ nghe ở \code{127.0.0.1}, chỉ tunnel mới tới được. \\
+Đốt quota GPU bằng kích hoạt liên tục & Giới hạn 6 lần kích hoạt/phút; single-flight; khử trùng lặp theo băm. \\
+LLM trả về dữ liệu sai dạng hoặc quá lớn & Zod \code{.strict()}, enum, giới hạn độ dài và số phần tử; không lưu nếu không hợp lệ. \\
+\bottomrule
+\end{tabularx}
+\end{table}

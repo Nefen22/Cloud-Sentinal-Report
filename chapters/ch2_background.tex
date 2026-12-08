@@ -1,0 +1,131 @@
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Cơ sở lý thuyết và công nghệ}
+\label{sec:background}
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+%------------------------------------------------------------------------------
+\subsection{Điện toán đám mây và các mô hình dịch vụ}
+
+Theo NIST \cite{nist800145}, điện toán đám mây là mô hình cho phép truy cập qua mạng, theo yêu cầu,
+tới một tập tài nguyên tính toán dùng chung (mạng, máy chủ, lưu trữ, ứng dụng, dịch vụ),
+có thể cấp phát và thu hồi nhanh với nỗ lực quản lý tối thiểu.
+NIST nêu năm đặc tính cốt lõi: tự phục vụ theo yêu cầu, truy cập mạng rộng rãi, gộp tài nguyên,
+co giãn nhanh và dịch vụ được đo lường.
+
+Ba mô hình dịch vụ cơ bản:
+\begin{itemize}
+  \item \textbf{IaaS} (Infrastructure as a Service): người dùng thuê máy ảo, mạng, đĩa; tự quản lý hệ điều hành trở lên.
+  Trong đề tài, máy ảo OCI \code{VM.Standard.A1.Flex} chạy backend thuộc mô hình này.
+  \item \textbf{PaaS} (Platform as a Service): nhà cung cấp quản lý cả hệ điều hành và runtime; người dùng chỉ đưa mã lên.
+  Kaggle Notebook gần với mô hình này: người dùng nhận một môi trường Python có sẵn GPU, không quản lý máy chủ bên dưới,
+  nhưng phiên bị giới hạn thời gian (tối đa 12 giờ).
+  \item \textbf{SaaS} (Software as a Service): phần mềm hoàn chỉnh dùng qua mạng.
+  Discord/Slack webhook mà hệ thống gửi cảnh báo tới là ví dụ.
+\end{itemize}
+
+%------------------------------------------------------------------------------
+\subsection{Máy ảo và Instance Metadata Service}
+
+Mỗi máy ảo trên đám mây công cộng có một dịch vụ metadata nội bộ, truy cập qua địa chỉ link-local
+\code{169.254.169.254}. Dịch vụ này trả về thông tin của chính máy ảo: định danh, shape, vùng, availability domain.
+Oracle Cloud Infrastructure (OCI) cung cấp IMDS phiên bản 2 tại \code{http://169.254.169.254/opc/v2/instance/};
+phiên bản 2 bắt buộc header \code{Authorization: Bearer Oracle} \cite{ociimds}.
+Header bắt buộc này giúp chặn một lớp tấn công SSRF đơn giản: một request bị điều hướng từ ứng dụng web
+thường không mang được header tuỳ ý.
+
+Cloud Sentinel gọi IMDSv2 với thời gian chờ 800\,ms. Trên laptop, request thất bại nhanh và hệ thống dùng
+giá trị mô phỏng (\code{local-laptop-sim}, \code{VM.Standard.A1.Flex (Sim)}). Nhờ vậy cùng một mã nguồn chạy được ở cả hai nơi.
+
+%------------------------------------------------------------------------------
+\subsection{Twelve-Factor App và environment parity}
+
+Twelve-Factor App \cite{twelvefactor} là tập nguyên tắc cho ứng dụng chạy trên đám mây.
+Hai nguyên tắc được áp dụng trực tiếp:
+\begin{itemize}
+  \item \textbf{Factor III -- Config}: mọi cấu hình khác nhau giữa các môi trường (đường dẫn log, URL của LLM, token)
+  được đặt trong biến môi trường, không đặt trong mã.
+  \item \textbf{Factor X -- Dev/prod parity}: môi trường phát triển và môi trường chạy thật càng giống nhau càng tốt.
+  Backend dùng cùng một bản build; chỉ file \code{.env} quyết định đọc \code{./mock_logs/auth.log} hay \code{/var/log/auth.log}.
+\end{itemize}
+
+%------------------------------------------------------------------------------
+\subsection{GPU trên đám mây và suy luận LLM}
+
+\subsubsection{GPU NVIDIA T4 và kiểu số thực}
+
+NVIDIA Tesla T4 dùng kiến trúc Turing (compute capability 7.5), có 16\,GB bộ nhớ GDDR6 \cite{t4}.
+Turing hỗ trợ Tensor Core cho FP16 và INT8 nhưng \emph{không} hỗ trợ BF16 ở mức phần cứng;
+BF16 chỉ có từ kiến trúc Ampere (compute capability 8.0). Nhiều checkpoint LLM hiện nay được phát hành ở BF16,
+nên khi chạy trên T4 phải ép kiểu sang FP16 (\code{--dtype float16}).
+
+\subsubsection{Lượng tử hoá trọng số 4-bit}
+
+Một mô hình 9 tỉ tham số ở FP16 cần khoảng $9 \times 10^9 \times 2\,\text{byte} \approx 18\,\text{GB}$ chỉ cho trọng số,
+vượt quá 16\,GB của T4. Lượng tử hoá trọng số xuống 4 bit (W4A16: trọng số 4 bit, kích hoạt 16 bit) giảm con số này
+xuống khoảng một phần tư. AWQ (Activation-aware Weight Quantization) \cite{awq} chọn giữ chính xác các kênh trọng số
+quan trọng dựa trên độ lớn kích hoạt, nhờ đó mất mát độ chính xác nhỏ.
+Checkpoint dùng trong đề tài (\code{drawais/Qwen3.5-9B-AWQ-INT4}) được lưu ở định dạng \code{compressed-tensors}
+và được vLLM nạp bằng cờ \code{--quantization compressed-tensors}.
+
+\subsubsection{vLLM}
+
+vLLM \cite{vllm,vllmdocs} là máy chủ suy luận LLM mã nguồn mở. Các đặc điểm được đề tài sử dụng:
+\begin{itemize}
+  \item \textbf{API tương thích OpenAI}: \code{POST /v1/chat/completions}, \code{GET /v1/models}.
+  Backend gọi được cả vLLM thật lẫn mock server cục bộ bằng cùng một client.
+  \item \textbf{PagedAttention}: quản lý KV cache theo khối như trang bộ nhớ ảo, giảm phân mảnh.
+  \item \textbf{Automatic Prefix Caching (APC)}: các request có cùng tiền tố (ở đây là system prompt cố định)
+  dùng lại các khối KV đã tính. System prompt của Cloud Sentinel được giữ tĩnh để tận dụng cơ chế này.
+  \item \textbf{Structured output}: tham số \code{response_format} kiểu \code{json_schema} ép bộ giải mã chỉ sinh
+  chuỗi hợp lệ theo lược đồ JSON cho trước.
+  \item \textbf{Xác thực bằng API key}: cờ \code{--api-key} buộc mọi request mang header \code{Authorization: Bearer}.
+\end{itemize}
+
+%------------------------------------------------------------------------------
+\subsection{Kết nối mạng: Cloudflare Quick Tunnel}
+
+Phiên Kaggle không có địa chỉ IP công khai và không cho mở cổng vào. Cloudflare Tunnel \cite{cftunnel}
+giải quyết việc này bằng tiến trình \code{cloudflared} chạy bên trong phiên: tiến trình mở kết nối \emph{ra ngoài} (outbound)
+tới mạng biên của Cloudflare, rồi Cloudflare chuyển tiếp các request HTTPS gửi tới một tên miền
+\code{*.trycloudflare.com} về cổng cục bộ \code{127.0.0.1:8000}. Chế độ \emph{Quick Tunnel} không cần tài khoản,
+nhưng URL thay đổi mỗi lần khởi động và tunnel là công khai. Vì vậy API key của vLLM là lớp kiểm soát truy cập duy nhất.
+
+%------------------------------------------------------------------------------
+\subsection{Lưu trữ: SQLite ở chế độ WAL}
+
+SQLite là CSDL nhúng, lưu trong một file. Ở chế độ mặc định (rollback journal), một giao dịch ghi khoá cả CSDL
+và chặn người đọc. Chế độ Write-Ahead Logging (WAL) \cite{sqlitewal} ghi thay đổi vào file \code{-wal} riêng;
+người đọc tiếp tục đọc bản chụp cũ trong khi người ghi nối thêm vào WAL. Với một tiến trình ghi (bộ phân loại)
+và nhiều request đọc (dashboard), WAL phù hợp và không cần một máy chủ CSDL riêng.
+
+%------------------------------------------------------------------------------
+\subsection{Server-Sent Events}
+
+SSE \cite{sse} là cơ chế HTTP một chiều: trình duyệt mở một kết nối \code{GET} kéo dài với
+\code{Content-Type: text/event-stream}; máy chủ ghi các khối \code{event:} / \code{data:} khi có dữ liệu mới.
+So với WebSocket, SSE đơn giản hơn, đi qua proxy HTTP bình thường, và \code{EventSource} của trình duyệt tự kết nối lại.
+Dashboard chỉ cần nhận sự cố mới từ máy chủ nên SSE là đủ.
+
+%------------------------------------------------------------------------------
+\subsection{Các mẫu tấn công được phân loại}
+
+\begin{itemize}
+  \item \textbf{SSH brute force}: nhiều dòng \code{Failed password} hoặc \code{Invalid user} liên tiếp từ một địa chỉ,
+  thường thử các tài khoản phổ biến (\code{root}, \code{admin}, \code{oracle}, \code{guest}).
+  \item \textbf{Dò quét đường dẫn nhạy cảm (probe scan)}: request tới \code{/.env}, \code{/.git}, \code{/wp-login.php},
+  \code{/phpmyadmin}, \code{/actuator}, thường trả về 404. Đây là bước trinh sát trước khi khai thác.
+  \item \textbf{Lỗi xác thực đơn lẻ}: một vài lần đăng nhập sai, có thể do người dùng hợp lệ gõ nhầm.
+  \item \textbf{Lưu lượng bình thường}: \code{GET /}, \code{GET /health} trả về 200.
+\end{itemize}
+Công cụ truyền thống như fail2ban \cite{fail2ban} xử lý brute force bằng luật regex và ngưỡng đếm.
+LLM bổ sung khả năng tóm tắt, gom IoC và đề xuất biện pháp bằng ngôn ngữ tự nhiên, nhưng đổi lại cần kiểm soát đầu ra chặt chẽ.
+
+%------------------------------------------------------------------------------
+\subsection{Prompt injection và nguyên tắc tác tử chỉ đọc}
+
+Log là dữ liệu do bên ngoài kiểm soát: kẻ tấn công có thể đặt tên người dùng SSH hay User-Agent HTTP thành
+một chuỗi chỉ thị cho LLM. OWASP xếp prompt injection là rủi ro số một đối với ứng dụng LLM \cite{owasp-llm}.
+Biện pháp của đề tài là giới hạn \emph{khả năng} thay vì cố lọc \emph{nội dung}:
+backend không có đường thực thi lệnh (không import \code{child_process}),
+đầu ra LLM chỉ được coi là dữ liệu và phải qua kiểm tra lược đồ, và mọi trường văn bản đều bị giới hạn độ dài.
+Kẻ tấn công có thể làm sai \emph{kết luận} phân loại, nhưng không thể khiến hệ thống \emph{hành động}.

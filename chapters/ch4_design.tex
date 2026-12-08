@@ -1,0 +1,274 @@
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Thiết kế hệ thống}
+\label{sec:design}
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+%------------------------------------------------------------------------------
+\subsection{Kiến trúc tổng thể}
+\label{sec:arch}
+
+Hình \ref{fig:arch} trình bày kiến trúc triển khai. Hệ thống gồm ba vùng:
+\begin{enumerate}
+  \item \textbf{Máy chủ được giám sát} (laptop hoặc máy ảo OCI): chứa file log, backend Cloud Sentinel, CSDL SQLite và dashboard tĩnh.
+  Đây là nơi duy nhất thấy log thô.
+  \item \textbf{Cloudflare edge}: chuyển tiếp HTTPS từ URL công khai \code{*.trycloudflare.com} vào phiên Kaggle.
+  \item \textbf{Nút suy luận Kaggle}: vLLM phục vụ mô hình Qwen3.5-9B (AWQ 4-bit) trên một GPU T4,
+  và tiến trình \code{cloudflared} giữ kết nối ra Cloudflare.
+\end{enumerate}
+Mọi kết nối mạng đều do phía bên trong mở ra: backend gọi ra tunnel, \code{cloudflared} gọi ra Cloudflare.
+Không vùng nào cần mở cổng vào từ Internet, trừ cổng dashboard 8501 nếu người vận hành muốn truy cập từ xa.
+
+\begin{figure}[h!]
+\centering
+\begin{tikzpicture}[
+  font=\footnotesize,
+  box/.style={draw, rounded corners, minimum width=3.0cm, minimum height=0.8cm, align=center, fill=white},
+  store/.style={draw, cylinder, shape border rotate=90, aspect=0.25, minimum width=2.2cm, minimum height=1.0cm, align=center, fill=white},
+  zone/.style={draw, dashed, rounded corners, inner sep=0.3cm},
+  arr/.style={-{Stealth}, thick},
+  darr/.style={-{Stealth}, thick, dashed}]
+
+  % Máy chủ: cột A (x=0) và cột B (x=4.4), các hàng cách nhau 1.6cm
+  \node[box, fill=gray!10] (logs)      at (0,0)     {auth.log\\access.log};
+  \node[store]             (db)        at (0,-1.6)  {SQLite\\WAL};
+  \node[box]               (api)       at (0,-3.2)  {Hono API\\REST + SSE};
+  \node[box]               (collector) at (4.4,0)   {Collector\\(tail + sanitize + SHA-256)};
+  \node[box]               (triage)    at (4.4,-1.6) {Triage service\\(single-flight)};
+  \node[box]               (client)    at (4.4,-3.2) {LLM client\\(retry + Zod)};
+  \node[box]               (telemetry) at (4.4,-4.8) {Telemetry\\(os + IMDSv2)};
+  \begin{scope}[on background layer]
+    \node[zone, fill=blue!4, fit=(logs)(collector)(telemetry)(api),
+          label={[anchor=south west, inner sep=2pt]north west:\textbf{Máy chủ được giám sát (laptop / OCI A1)}}] (host) {};
+  \end{scope}
+
+  % Bên ngoài máy chủ
+  \node[box] (ui)   at (0,-6.6)   {Dashboard\\(trình duyệt)};
+  \node[box] (hook) at (10.2,-6.6) {Discord / Slack\\webhook};
+
+  % Kaggle và Cloudflare: cột C (x=10.2)
+  \node[box, fill=green!10] (gpu)  at (10.2,1.6)  {Qwen3.5-9B AWQ\\GPU T4, FP16};
+  \node[box]                (vllm) at (10.2,0)    {vLLM :8000\\\code{--api-key}};
+  \node[box]                (cfd)  at (10.2,-1.6) {cloudflared\\(outbound)};
+  \begin{scope}[on background layer]
+    \node[zone, fill=green!4, fit=(gpu)(cfd),
+          label={[anchor=south west, inner sep=2pt]north west:\textbf{Kaggle (phiên tối đa 12 giờ)}}] (kaggle) {};
+  \end{scope}
+  \node[box, fill=orange!10] (cf) at (10.2,-3.2) {Cloudflare edge\\\code{*.trycloudflare.com}};
+
+  \draw[arr] (logs) -- node[above]{đọc} (collector);
+  \draw[arr] (collector) -- (triage);
+  \draw[arr] (triage) -- (client);
+  \draw[arr] (telemetry) -- (client);
+  \draw[arr] (triage) -- node[above]{ghi} (db);
+  \draw[arr] (db) -- node[left]{đọc} (api);
+  \draw[arr] (api) -- node[left]{HTTP + SSE} (ui);
+  \draw[darr] (triage.east) -- ++(1.4,0) |- node[pos=0.3, right]{HIGH / CRITICAL} (hook.west);
+  \draw[arr] (client) -- node[pos=0.4, above, fill=white, inner sep=1pt]{HTTPS POST} (cf);
+  \draw[arr] (cfd) -- node[right]{tunnel} (cf);
+  \draw[arr] (cfd) -- (vllm);
+  \draw[arr] (vllm) -- (gpu);
+\end{tikzpicture}
+\caption{Kiến trúc triển khai của Cloud Sentinel}
+\label{fig:arch}
+\end{figure}
+
+%------------------------------------------------------------------------------
+\subsection{Phân chia trách nhiệm giữa hai nút}
+
+Quyết định thiết kế chính là \emph{không} đặt LLM trên máy chủ được giám sát. Bảng \ref{tab:split} so sánh hai nút.
+
+\begin{table}[h!]
+\centering
+\caption{So sánh nút thu thập và nút suy luận}
+\label{tab:split}
+\footnotesize
+\begin{tabularx}{\textwidth}{L{3.2cm} X X}
+\toprule
+& \textbf{Nút thu thập (backend)} & \textbf{Nút suy luận (Kaggle)} \\
+\midrule
+Tài nguyên & CPU nhỏ, vài trăm MB RAM & GPU T4 16\,GB \\
+Vòng đời & Chạy liên tục & Bật theo phiên, tối đa 12 giờ \\
+Mô hình dịch vụ & IaaS (máy ảo) & Notebook có GPU (gần PaaS) \\
+Thấy log thô & Có & Không, chỉ thấy log đã làm sạch \\
+Quyền & Chỉ đọc log; không thực thi lệnh & Chỉ sinh văn bản; không truy cập máy chủ \\
+Trạng thái & CSDL sự cố, băm cửa sổ & Không trạng thái (trừ prefix cache) \\
+Thay thế được & Cấu hình qua \code{.env} & Bất kỳ máy chủ tương thích OpenAI (vLLM, mock) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Cách tách này có ba lợi ích. Thứ nhất, chi phí: phần chạy liên tục rất rẻ, phần đắt chỉ bật khi cần.
+Thứ hai, an toàn: nút có GPU không có quyền gì trên máy chủ; nút có quyền đọc log thì không có khả năng ``suy nghĩ''
+để bị lừa. Thứ ba, khả năng thay thế: vì giao tiếp qua API chuẩn tương thích OpenAI,
+có thể đổi Kaggle bằng một dịch vụ GPU khác hoặc bằng mock server mà không sửa backend.
+
+%------------------------------------------------------------------------------
+\subsection{Luồng xử lý một lần phân loại}
+\label{sec:flow}
+
+Hình \ref{fig:pipeline} trình bày luồng của một lần chạy \code{triage.run(force)}.
+
+\begin{figure}[h!]
+\centering
+\begin{tikzpicture}[
+  font=\footnotesize,
+  node distance=0.45cm,
+  stp/.style={draw, rounded corners, minimum width=5.6cm, minimum height=0.7cm, align=center, fill=white},
+  dec/.style={draw, diamond, aspect=2.6, inner sep=1pt, align=center, fill=yellow!10},
+  term/.style={draw, rounded corners=8pt, minimum width=3.0cm, minimum height=0.6cm, align=center, fill=gray!10},
+  arr/.style={-{Stealth}, thick}]
+  \node[term] (start) {Bộ hẹn giờ / nút bấm};
+  \node[dec, below=of start] (inflight) {Đang có lần chạy?};
+  \node[stp, below=0.6cm of inflight] (read) {Đọc 16\,KB cuối mỗi file, lấy 25 dòng cuối};
+  \node[stp, below=of read] (san) {Làm sạch bằng 10 luật regex};
+  \node[stp, below=of san] (hash) {Ghép cửa sổ, tính SHA-256};
+  \node[dec, below=of hash] (dup) {\code{force} = false và\\băm đã có trong CSDL?};
+  \node[stp, below=0.6cm of dup] (tel) {Thu thập telemetry};
+  \node[stp, below=of tel] (llm) {Gọi LLM (timeout, retry, backoff)};
+  \node[stp, below=of llm] (zod) {Kiểm tra lược đồ Zod};
+  \node[stp, below=of zod] (save) {Lưu SQLite (kèm băm, độ trễ)};
+  \node[stp, below=of save] (pub) {Phát SSE; webhook nếu HIGH/CRITICAL};
+
+  \node[term, right=1.4cm of inflight] (wait) {Chờ và dùng chung\\kết quả đang chạy};
+  \node[term, right=1.4cm of dup] (reuse) {Trả sự cố cũ\\(không gọi GPU)};
+
+  \draw[arr] (start) -- (inflight);
+  \draw[arr] (inflight) -- node[right]{không} (read);
+  \draw[arr] (inflight) -- node[above]{có} (wait);
+  \draw[arr] (read) -- (san);
+  \draw[arr] (san) -- (hash);
+  \draw[arr] (hash) -- (dup);
+  \draw[arr] (dup) -- node[above]{có} (reuse);
+  \draw[arr] (dup) -- node[right]{không} (tel);
+  \draw[arr] (tel) -- (llm);
+  \draw[arr] (llm) -- (zod);
+  \draw[arr] (zod) -- (save);
+  \draw[arr] (save) -- (pub);
+\end{tikzpicture}
+\caption{Luồng xử lý một lần phân loại}
+\label{fig:pipeline}
+\end{figure}
+
+Hai cơ chế tiết kiệm GPU hoạt động ở hai mức khác nhau:
+\begin{itemize}
+  \item \textbf{Single-flight} xử lý trùng lặp \emph{theo thời gian}: nếu nhiều lời gọi đến cùng lúc
+  (bộ hẹn giờ và nút bấm, hoặc nhiều người bấm), chỉ một request được gửi tới GPU; các lời gọi khác chờ và nhận chung kết quả.
+  \item \textbf{Khử trùng lặp theo băm} xử lý trùng lặp \emph{theo nội dung}: nếu log không có dòng mới, cửa sổ có cùng
+  SHA-256 với một sự cố đã lưu, nên không cần gọi lại GPU. Băm được lưu trong CSDL (có chỉ mục) nên vẫn đúng sau khi khởi động lại.
+\end{itemize}
+Bấm \textbf{Run analysis now} truyền \code{force = true}, bỏ qua bước kiểm tra băm nhưng vẫn qua single-flight.
+
+%------------------------------------------------------------------------------
+\subsection{Hợp đồng dữ liệu}
+\label{sec:contract}
+
+Lược đồ đầu ra của LLM được định nghĩa một lần bằng Zod và dùng cho ba việc:
+(1) sinh kiểu TypeScript tĩnh, (2) sinh JSON Schema gửi cho vLLM để ràng buộc quá trình giải mã,
+(3) kiểm tra đầu ra lúc chạy. Một nguồn duy nhất tránh việc ba nơi lệch nhau.
+
+\begin{table}[h!]
+\centering
+\caption{Lược đồ đánh giá do LLM trả về (\code{TriageEvaluation})}
+\label{tab:schema}
+\footnotesize
+\begin{tabularx}{\textwidth}{L{3.6cm} L{4.2cm} X}
+\toprule
+\textbf{Trường} & \textbf{Kiểu} & \textbf{Ràng buộc} \\
+\midrule
+\code{threat_category} & enum & \code{BRUTE_FORCE}, \code{PROBE_SCAN}, \code{AUTH_FAILURE}, \code{BENIGN} \\
+\code{severity} & enum & \code{LOW}, \code{MEDIUM}, \code{HIGH}, \code{CRITICAL} \\
+\code{summary} & string & 1--2000 ký tự \\
+\code{iocs} & mảng đối tượng & tối đa 100 phần tử; mỗi phần tử có đúng 3 trường \\
+\quad\code{source_ip} & string & 1--128 ký tự \\
+\quad\code{target_account} & string & 1--256 ký tự \\
+\quad\code{queried_path} & string & 1--2048 ký tự \\
+\code{recommended_mitigation} & mảng string & tối đa 20 phần tử, mỗi phần tử 1--1000 ký tự \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Mọi đối tượng đều \code{.strict()}: trường lạ làm đánh giá bị từ chối.
+Bản ghi lưu trong CSDL bổ sung \code{id}, \code{timestamp}, \code{window_hash}, \code{latency_ms} và \code{raw_sanitized_logs}.
+
+%------------------------------------------------------------------------------
+\subsection{Thiết kế API}
+\label{sec:api}
+
+\begin{table}[h!]
+\centering
+\caption{Các endpoint của backend}
+\label{tab:api}
+\footnotesize
+\begin{tabularx}{\textwidth}{l L{3.6cm} X c}
+\toprule
+\textbf{Phương thức} & \textbf{Đường dẫn} & \textbf{Mục đích} & \textbf{Xác thực} \\
+\midrule
+GET & \code{/healthz} & Liveness: tiến trình còn sống & Không \\
+GET & \code{/readyz} & Readiness: CSDL truy vấn được (trả 503 nếu không) & Không \\
+GET & \code{/api/llm/status} & Gọi \code{/v1/models} của nút LLM; cache 15 giây & Có \\
+POST & \code{/api/session} & Đổi token lấy cookie phiên; giới hạn 10 lần/phút & Không \\
+DELETE & \code{/api/session} & Xoá cookie phiên & Không \\
+GET & \code{/api/dashboard} & Telemetry, 25 sự cố gần nhất, danh sách IoC phẳng & Có \\
+GET & \code{/api/incidents} & Lọc theo \code{severity}, tìm theo \code{search}, \code{limit} $\leq$ 200 & Có \\
+POST & \code{/api/triage/trigger} & Buộc phân tích ngay; giới hạn 6 lần/phút & Có \\
+GET & \code{/api/stream} & SSE: \code{connected}, \code{new_incident}, \code{heartbeat} mỗi 15 giây & Có \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Xác thực chấp nhận hai hình thức: header \code{Authorization: Bearer <token>} cho script và công cụ dòng lệnh,
+và cookie \code{sentinel_session} cho trình duyệt. Cookie là bắt buộc với SSE vì \code{EventSource} của trình duyệt
+không gửi được header tuỳ ý. Health và readiness không cần xác thực để bộ cân bằng tải hoặc
+bộ điều phối container có thể kiểm tra.
+
+%------------------------------------------------------------------------------
+\subsection{Thiết kế nút suy luận}
+\label{sec:node-design}
+
+Bảng \ref{tab:vllm} liệt kê cấu hình vLLM trên Kaggle và lý do.
+
+\begin{table}[h!]
+\centering
+\caption{Cấu hình vLLM trên GPU T4}
+\label{tab:vllm}
+\footnotesize
+\begin{tabularx}{\textwidth}{L{5.0cm} X}
+\toprule
+\textbf{Tham số} & \textbf{Lý do} \\
+\midrule
+\code{drawais/Qwen3.5-9B-AWQ-INT4} & Bản lượng tử hoá 4-bit cộng đồng; bản chính thức \code{Qwen/Qwen3.5-9B-Instruct-AWQ} không tồn tại. Dự phòng: \code{Qwen/Qwen3-8B-AWQ}. \\
+\code{--dtype float16} & T4 (Turing) không hỗ trợ BF16. \\
+\code{--quantization compressed-tensors} & Định dạng W4A16 của checkpoint. \\
+\code{--max-model-len 4096} & Đủ cho system prompt + 50 dòng log + đầu ra 512 token; giới hạn bộ nhớ KV cache. \\
+\code{--max-num-seqs 4} & Backend chỉ gửi một request mỗi lần; giá trị nhỏ dành bộ nhớ cho KV cache. \\
+\code{--gpu-memory-utilization 0.85} & Chừa bộ nhớ cho CUDA context và phân mảnh. \\
+\code{--enable-prefix-caching} & System prompt tĩnh được dùng lại giữa các request. \\
+\code{--enforce-eager} & Tắt CUDA graph để giảm bộ nhớ và tránh lỗi biên dịch trên T4. \\
+\code{--host 127.0.0.1}, \code{--api-key} & Chỉ tunnel tới được vLLM; mọi request phải có khoá. \\
+\code{CUDA_VISIBLE_DEVICES=0} & Phiên có 2 GPU T4; mô hình 4-bit vừa một GPU. \\
+\code{start_new_session=True} & Tách vLLM và cloudflared khỏi nhóm tiến trình của notebook; dừng ô theo dõi không giết server. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Ước lượng bộ nhớ GPU.}
+Trọng số 4-bit của mô hình 9 tỉ tham số chiếm khoảng $9 \times 10^9 \times 0{,}5\,\text{byte} \approx 4{,}5\,\text{GB}$,
+cộng thêm các lớp không lượng tử hoá (embedding, đầu ra) và hệ số tỉ lệ, tổng cỡ 6--7\,GB.
+Với \code{--gpu-memory-utilization 0.85}, vLLM được dùng khoảng $0{,}85 \times 15\,\text{GB} \approx 12{,}7\,\text{GB}$
+(T4 báo khoảng 15\,GB khả dụng); phần còn lại sau trọng số dành cho KV cache.
+
+%------------------------------------------------------------------------------
+\subsection{Thiết kế triển khai trên OCI (chưa hiện thực)}
+\label{sec:oci-design}
+
+Theo thiết kế, backend sẽ chạy trên một máy ảo OCI \code{VM.Standard.A1.Flex} (Ampere ARM64, Ubuntu 24.04)
+với các bước:
+\begin{enumerate}
+  \item Tạo người dùng hệ thống \code{sentinel-agent} không có shell đăng nhập, thuộc nhóm \code{adm} để đọc \code{/var/log/auth.log}.
+  \item Đặt mã tại \code{/opt/cloud-sentinel}. Trong \code{.env.production}, trỏ hai biến đường dẫn log tới
+  \code{/var/log/auth.log} và \code{/var/log/nginx/access.log}, đồng thời bật \code{IMDS_ENABLED=true}.
+  \item Chạy bằng \code{npm run start:prod} dưới một dịch vụ systemd; Security List chỉ mở cổng 8501 cho dải IP của người vận hành
+  hoặc đặt sau reverse proxy có TLS.
+\end{enumerate}
+Vì backend chỉ phụ thuộc Node.js và một module native (\code{better-sqlite3}, có bản dựng sẵn cho ARM64),
+bước chuyển không cần sửa mã. Phần này chưa được thực hiện trong khuôn khổ bài tập lớn (xem mục \ref{sec:limits}).

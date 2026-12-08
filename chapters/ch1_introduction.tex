@@ -1,0 +1,95 @@
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Giới thiệu}
+\label{sec:intro}
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+%------------------------------------------------------------------------------
+\subsection{Bối cảnh}
+
+Một máy ảo công khai trên đám mây bị quét gần như ngay khi có địa chỉ IP.
+Chỉ sau vài phút, log xác thực SSH (\code{/var/log/auth.log}) bắt đầu xuất hiện các dòng
+\code{Failed password for invalid user ...}, còn log truy cập web ghi lại các request tới
+\code{/.env}, \code{/wp-login.php} hay \code{/phpmyadmin}.
+Với một nhóm nhỏ hoặc một sinh viên vận hành vài máy ảo, việc đọc log thủ công mỗi ngày là không khả thi.
+Các hệ thống SIEM thương mại thì quá nặng và quá đắt cho quy mô này.
+
+Mô hình ngôn ngữ lớn (LLM) có khả năng đọc một đoạn log, nhận ra mẫu tấn công và tóm tắt bằng ngôn ngữ tự nhiên.
+Tuy nhiên, chạy một LLM ngay trên máy ảo cần giám sát gặp ba trở ngại:
+\begin{enumerate}
+  \item \textbf{Tài nguyên.} Máy ảo giá rẻ (ví dụ OCI Always Free \code{VM.Standard.A1.Flex} với CPU ARM) không có GPU.
+  Suy luận một mô hình 8--9 tỉ tham số trên CPU mất hàng chục giây đến hàng phút cho mỗi lần gọi.
+  \item \textbf{An toàn.} Nhiều "AI agent" được cấp quyền chạy lệnh shell. Nếu kẻ tấn công chèn được nội dung vào log
+  (prompt injection), mô hình có thể bị dẫn dắt để thực thi lệnh nguy hiểm trên chính máy cần bảo vệ.
+  \item \textbf{Riêng tư.} Log có thể chứa token, mật khẩu, cookie, email. Gửi log thô ra một dịch vụ bên ngoài là rò rỉ dữ liệu.
+\end{enumerate}
+
+Điện toán đám mây cho phép tách bài toán thành hai phần đặt ở hai nơi khác nhau:
+phần \emph{thu thập} nhẹ, chạy liên tục trên máy ảo cần giám sát; và phần \emph{suy luận} nặng,
+chạy trên một nút GPU thuê theo phiên (ở đây là Kaggle với GPU NVIDIA T4).
+Hai phần nói chuyện với nhau qua một đường hầm HTTPS và một API chuẩn tương thích OpenAI.
+Đây là ý tưởng của \textbf{Cloud Sentinel}.
+
+%------------------------------------------------------------------------------
+\subsection{Mục tiêu}
+
+Bài tập lớn xây dựng Cloud Sentinel, một trợ lý phân loại log bảo mật tự động, với các mục tiêu sau:
+\begin{enumerate}[label=M\arabic*.]
+  \item Đọc phần cuối log xác thực SSH và log truy cập web trên máy chủ, ở chế độ \emph{chỉ đọc}.
+  \item Làm sạch (sanitize) cửa sổ log ngay trên máy chủ trước khi gửi đi: xoá token, cookie, mật khẩu, JWT,
+  khoá AWS, khoá riêng, email.
+  \item Gửi cửa sổ log đã làm sạch cùng số liệu máy chủ tới một LLM từ xa; nhận về một đánh giá có cấu trúc
+  (loại mối đe doạ, mức độ, tóm tắt, chỉ dấu xâm nhập IoC, biện pháp đề xuất).
+  \item Kiểm tra chặt đầu ra của LLM theo một lược đồ JSON trước khi lưu. Đầu ra của mô hình không bao giờ được thực thi.
+  \item Lưu sự cố vào SQLite, đẩy cập nhật thời gian thực tới dashboard web qua Server-Sent Events (SSE),
+  và gửi cảnh báo qua webhook Discord/Slack khi mức độ là \code{HIGH} hoặc \code{CRITICAL}.
+  \item Chạy giống hệt nhau trên laptop và trên máy ảo đám mây, chỉ khác file cấu hình (nguyên tắc
+  \emph{environment parity} của Twelve-Factor App \cite{twelvefactor}).
+  \item Tiết kiệm GPU: không gọi LLM khi cửa sổ log không đổi, và không gửi hai request song song cho cùng một cửa sổ.
+\end{enumerate}
+
+%------------------------------------------------------------------------------
+\subsection{Phạm vi}
+
+\paragraph{Trong phạm vi.}
+Backend TypeScript (Node.js 22, Hono, Zod, SQLite), dashboard web tĩnh, chế độ LLM giả lập (mock) để chạy cục bộ,
+notebook Kaggle khởi chạy vLLM trên GPU T4 và mở Cloudflare Quick Tunnel, bộ kiểm thử tự động bằng Vitest.
+
+\paragraph{Ngoài phạm vi (chưa hiện thực).}
+Đóng gói Docker/Docker Compose; triển khai thật lên máy ảo OCI (mới thiết kế và mô phỏng metadata);
+nhiều bản sao backend chạy song song; tự động chặn IP. Hệ thống chỉ \emph{đề xuất} biện pháp,
+không tự thực hiện biện pháp.
+
+%------------------------------------------------------------------------------
+\subsection{Liên hệ với nội dung môn học}
+
+Bảng \ref{tab:course-map} liệt kê các chủ đề của môn Điện toán đám mây được vận dụng trong đề tài.
+
+\begin{table}[h!]
+\centering
+\caption{Chủ đề môn học được vận dụng trong Cloud Sentinel}
+\label{tab:course-map}
+\footnotesize
+\begin{tabularx}{\textwidth}{L{4.3cm} X}
+\toprule
+\textbf{Chủ đề môn học} & \textbf{Vận dụng trong đề tài} \\
+\midrule
+Mô hình dịch vụ IaaS / PaaS & Máy ảo OCI (IaaS) chạy backend; Kaggle Notebook (dạng PaaS/notebook-as-a-service) cung cấp GPU theo phiên. \\
+Ảo hoá, máy ảo, metadata service & Backend đọc Instance Metadata Service (IMDSv2) của OCI để biết shape, instance ID, availability domain; có giá trị dự phòng khi chạy trên laptop. \\
+Kiến trúc và hạ tầng đám mây & Tách nút thu thập (CPU, rẻ, chạy liên tục) khỏi nút suy luận (GPU, đắt, chạy theo phiên). \\
+Mạng ảo, kết nối giữa các vùng & Cloudflare Quick Tunnel: kết nối outbound-only, không cần IP công khai hay mở cổng trên nút GPU. \\
+Lưu trữ đám mây & SQLite ở chế độ WAL làm kho lưu cục bộ; thảo luận phương án chuyển sang Block Volume / dịch vụ CSDL. \\
+Elasticity, FaaS & Nút GPU chỉ bật khi cần; thảo luận hướng scale-to-zero và serverless GPU ở chương \ref{sec:conclusion}. \\
+Data streaming & Đẩy sự cố tới trình duyệt qua SSE; đọc log theo cửa sổ trượt. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+%------------------------------------------------------------------------------
+\subsection{Cấu trúc báo cáo}
+
+Chương \ref{sec:background} trình bày cơ sở lý thuyết và công nghệ.
+Chương \ref{sec:requirements} phân tích yêu cầu.
+Chương \ref{sec:design} trình bày thiết kế kiến trúc.
+Chương \ref{sec:impl} mô tả hiện thực.
+Chương \ref{sec:eval} trình bày kiểm thử và đánh giá.
+Chương \ref{sec:conclusion} kết luận và nêu hướng phát triển.

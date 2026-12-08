@@ -1,0 +1,74 @@
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Kết luận và hướng phát triển}
+\label{sec:conclusion}
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+%------------------------------------------------------------------------------
+\subsection{Kết quả đạt được}
+
+Bài tập lớn đã xây dựng Cloud Sentinel, một hệ thống phân loại log bảo mật tách làm hai nút:
+nút thu thập nhẹ chạy liên tục trên máy chủ và nút suy luận GPU thuê theo phiên trên Kaggle.
+Đối chiếu với các mục tiêu ở chương \ref{sec:intro}:
+
+\begin{table}[h!]
+\centering
+\caption{Mức độ hoàn thành mục tiêu}
+\label{tab:goals}
+\footnotesize
+\begin{tabularx}{\textwidth}{c X L{2.2cm}}
+\toprule
+\textbf{Mục tiêu} & \textbf{Kết quả} & \textbf{Trạng thái} \\
+\midrule
+M1 & Đọc phần cuối hai file log, chỉ đọc, chi phí cố định 16\,KB mỗi file. & Hoàn thành \\
+M2 & 10 luật làm sạch + luật khối khoá riêng; kiểm thử với 7 loại bí mật trong log thật. & Hoàn thành \\
+M3 & Client tương thích OpenAI; notebook vLLM trên T4 với Qwen3.5-9B AWQ qua Cloudflare Tunnel. & Hoàn thành (chưa có số đo thật) \\
+M4 & Lược đồ Zod chặt, JSON Schema cho vLLM; không có đường thực thi lệnh. & Hoàn thành \\
+M5 & SQLite WAL, SSE, webhook Discord/Slack. & Hoàn thành \\
+M6 & Cấu hình hoàn toàn qua biến môi trường, kiểm tra lúc khởi động; IMDSv2 có dự phòng. & Hoàn thành ở mức mã; chưa triển khai thật lên OCI \\
+M7 & Khử trùng lặp theo SHA-256 lưu trong CSDL; single-flight (5 lời gọi đồng thời $\rightarrow$ 1 lượt LLM). & Hoàn thành \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Về mặt môn học, đề tài cho thấy cách chọn vị trí đặt tài nguyên theo đặc tính tải:
+tác vụ nhẹ, liên tục, cần quyền trên dữ liệu thì đặt ở máy ảo IaaS giá rẻ;
+tác vụ nặng, gián đoạn, không cần quyền thì đặt ở tài nguyên GPU theo phiên;
+hai bên giao tiếp qua một API chuẩn và một kênh mạng chỉ mở chiều ra.
+Ranh giới này đồng thời là ranh giới bảo mật: dữ liệu nhạy cảm và quyền hệ thống không bao giờ rời khỏi máy chủ.
+
+%------------------------------------------------------------------------------
+\subsection{Hướng phát triển}
+
+\paragraph{Ngắn hạn (sửa các hạn chế ở mục \ref{sec:limits}).}
+\begin{itemize}
+  \item Thay cookie chứa token bằng mã phiên ngẫu nhiên; chỉ tin \code{X-Forwarded-For} từ proxy đã biết.
+  \item Gọi \code{purgeOlderThan} định kỳ theo \code{RETENTION_DAYS}; thêm \code{/v1/models} vào mock LLM.
+  \item Đo và ghi lại số liệu với vLLM thật (Bảng \ref{tab:remote}).
+\end{itemize}
+
+\paragraph{Triển khai đám mây.}
+\begin{itemize}
+  \item Đóng gói backend thành image Docker đa kiến trúc (\code{linux/amd64}, \code{linux/arm64}) và Docker Compose gồm backend + mock LLM.
+  \item Triển khai lên OCI \code{VM.Standard.A1.Flex} như thiết kế ở mục \ref{sec:oci-design}, với systemd và reverse proxy TLS;
+  lưu CSDL trên Block Volume để tách vòng đời dữ liệu khỏi máy ảo.
+  \item Thay Quick Tunnel bằng Named Tunnel (tên miền cố định, Cloudflare Access) để không phải sửa cấu hình mỗi phiên.
+\end{itemize}
+
+\paragraph{Co giãn và chi phí.}
+\begin{itemize}
+  \item Chuyển nút suy luận sang dịch vụ GPU serverless có scale-to-zero: GPU chỉ bật khi có cửa sổ log mới,
+  phù hợp với tải gián đoạn của bài toán (khử trùng lặp đã loại phần lớn lời gọi không cần thiết).
+  \item Khi chạy nhiều backend cho nhiều máy chủ, dùng một hàng đợi (ví dụ Redis Streams) trước nút suy luận để gom
+  request và tận dụng batching của vLLM.
+  \item Chuyển single-flight và giới hạn tần suất sang kho dùng chung nếu backend chạy nhiều bản sao.
+\end{itemize}
+
+\paragraph{Chất lượng phân loại.}
+\begin{itemize}
+  \item Xây tập log có gán nhãn (gồm cả mẫu prompt injection) để đo độ chính xác, độ phủ của LLM và so sánh với
+  luật kiểu fail2ban.
+  \item Kết hợp tiền lọc bằng luật: chỉ gọi LLM khi luật phát hiện dấu hiệu bất thường, giảm thêm số lượt GPU.
+  \item Cửa sổ theo thời gian thay vì theo số dòng, và ghi nhớ vị trí đọc giữa các lần quét để không bỏ sót dòng.
+  \item Cho phép hành động có người duyệt: hệ thống đề xuất lệnh chặn IP, người vận hành xác nhận trên dashboard,
+  và một thành phần riêng có quyền tối thiểu thực hiện. Tác tử phân tích vẫn giữ nguyên tắc chỉ đọc.
+\end{itemize}

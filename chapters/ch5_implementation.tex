@@ -1,0 +1,294 @@
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Hiện thực}
+\label{sec:impl}
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+%------------------------------------------------------------------------------
+\subsection{Công nghệ sử dụng}
+
+\begin{table}[h!]
+\centering
+\caption{Công nghệ sử dụng}
+\label{tab:stack}
+\footnotesize
+\begin{tabularx}{\textwidth}{L{3.3cm} L{4.3cm} X}
+\toprule
+\textbf{Lớp} & \textbf{Công nghệ} & \textbf{Vai trò} \\
+\midrule
+Runtime & Node.js $\geq$ 22, TypeScript 5 & \code{fetch}, \code{AbortSignal.timeout} có sẵn; chạy được trên x86\_64 và ARM64. \\
+HTTP & Hono 4 \cite{hono},\code{@hono/node-server} & REST, SSE (\code{streamSSE}), \code{secureHeaders}, phục vụ file tĩnh. \\
+Hợp đồng dữ liệu & Zod 4 \cite{zod} & Kiểm tra cấu hình, đầu vào API, đầu ra LLM; sinh JSON Schema (\code{z.toJSONSchema}). \\
+Lưu trữ & SQLite, \code{better-sqlite3} & Chế độ WAL, câu lệnh chuẩn bị sẵn (prepared statement). \\
+Cấu hình & \code{dotenv} & Nạp \code{.env.local} hoặc file chỉ định bởi \code{ENV_FILE}. \\
+Kiểm thử & Vitest 5 & 86 ca kiểm thử trong 9 file. \\
+Dashboard & HTML, CSS, JavaScript thuần & Không có bước build; backend phục vụ trực tiếp từ \code{public/}. \\
+Suy luận & vLLM 0.32.0, PyTorch CUDA 13.0 & Máy chủ API tương thích OpenAI trên GPU T4. \\
+Tunnel & \code{cloudflared} & Quick Tunnel, giao thức HTTP/2. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+%------------------------------------------------------------------------------
+\subsection{Tổ chức mã nguồn}
+
+\begin{table}[h!]
+\centering
+\caption{Các module của backend}
+\label{tab:modules}
+\footnotesize
+\begin{tabularx}{\textwidth}{L{2.6cm} r X}
+\toprule
+\textbf{File} & \textbf{Dòng} & \textbf{Trách nhiệm} \\
+\midrule
+\code{config.ts} & 97 & Đọc và kiểm tra biến môi trường; dừng ngay nếu cấu hình sai. \\
+\code{collector.ts} & 170 & Đọc phần cuối file, làm sạch, ghép cửa sổ, băm SHA-256. \\
+\code{telemetry.ts} & 103 & Số liệu CPU, RAM, uptime; metadata OCI IMDSv2 có dự phòng. \\
+\code{schema.ts} & 50 & Lược đồ Zod và JSON Schema cho vLLM. \\
+\code{schema.db.ts} & 210 & Kho SQLite: thêm, đọc gần nhất, tìm theo băm, đếm, xoá cũ. \\
+\code{llmClient.ts} & 345 & Client HTTP tới vLLM (retry, backoff, kiểm tra lược đồ); kiểm tra trạng thái nút. \\
+\code{triage.ts} & 124 & Điều phối một lần phân loại; single-flight; khử trùng lặp. \\
+\code{webhook.ts} & 56 & Gửi cảnh báo Discord/Slack. \\
+\code{auth.ts} & 113 & Xác thực bằng token và cookie phiên. \\
+\code{rateLimit.ts} & 65 & Giới hạn tần suất theo cửa sổ cố định. \\
+\code{events.ts} & 26 & Event bus trong bộ nhớ cho SSE. \\
+\code{app.ts} & 355 & Định nghĩa route, middleware, SSE. \\
+\code{index.ts} & 185 & Ghép các thành phần, vòng lặp định kỳ, tắt máy an toàn. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Các thành phần được tạo bằng hàm factory nhận phụ thuộc qua tham số
+(ví dụ \code{createTriageService({ repository, llm, getTelemetry, ... })}).
+Chỉ \code{index.ts} biết cấu hình thật; các module khác có thể kiểm thử với CSDL tạm và \code{fetch} giả.
+
+%------------------------------------------------------------------------------
+\subsection{Cấu hình theo môi trường}
+
+\code{config.ts} khai báo mọi biến môi trường bằng một lược đồ Zod có giá trị mặc định và miền giá trị
+(ví dụ \code{PORT} trong 1--65535, \code{POLL_INTERVAL_MS} từ 1 giây tới 1 ngày).
+Các ràng buộc chéo được kiểm tra bằng \code{superRefine}:
+\begin{itemize}
+  \item \code{LLM_MODE=remote} bắt buộc có \code{LLM_BASE_URL} và \code{LLM_API_KEY} dài ít nhất 8 ký tự.
+  \item \code{NODE_ENV=production} bắt buộc \code{API_AUTH_TOKEN} dài ít nhất 16 ký tự.
+  \item \code{WEBHOOK_URL}, nếu có, phải là URL hợp lệ.
+\end{itemize}
+Nếu cấu hình sai, \code{loadConfig()} ném lỗi ngay khi khởi động, nên tiến trình không chạy ở trạng thái không an toàn.
+Chuyển từ laptop sang máy ảo chỉ cần đổi file môi trường; Bảng \ref{tab:env} so sánh các giá trị chính.
+
+\begin{table}[h!]
+\centering
+\caption{Khác biệt cấu hình giữa laptop và máy ảo đám mây}
+\label{tab:env}
+\footnotesize
+\begin{tabularx}{\textwidth}{L{3.6cm} X X}
+\toprule
+\textbf{Biến} & \textbf{Laptop (\code{.env.local})} & \textbf{Máy ảo OCI (\code{.env.production})} \\
+\midrule
+\code{NODE_ENV} & \code{development} & \code{production} \\
+\code{AUTH_LOG_PATH} & \code{./mock_logs/auth.log} & \code{/var/log/auth.log} \\
+\code{ACCESS_LOG_PATH} & \code{./mock_logs/access.log} & \code{/var/log/nginx/access.log} \\
+\code{LLM_MODE} & \code{mock} hoặc \code{remote} & \code{remote} \\
+\code{LLM_BASE_URL} & \code{http://127.0.0.1:8000} & URL \code{*.trycloudflare.com} \\
+\code{IMDS_ENABLED} & \code{false} & \code{true} \\
+\code{API_AUTH_TOKEN} & tuỳ ý & $\geq$ 16 ký tự (bắt buộc) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+%------------------------------------------------------------------------------
+\subsection{Đọc phần cuối log}
+
+Đọc toàn bộ \code{/var/log/auth.log} mỗi phút là lãng phí: file có thể lên tới hàng trăm MB trên máy bị dò mật khẩu.
+\code{readTailRawLines} mở file ở chế độ chỉ đọc, đọc tối đa \code{TAIL_BYTES} byte cuối bằng một lần \code{read} có offset,
+nên chi phí bộ nhớ và I/O là hằng số theo kích thước file. Nếu bắt đầu đọc giữa file, dòng đầu tiên có thể bị cắt dở;
+hàm bỏ phần đến ký tự xuống dòng đầu tiên.
+
+\begin{lstlisting}[language=TypeScript, caption={Đọc tối đa \code{maxBytes} byte cuối file (rút gọn từ \code{collector.ts})}, label={lst:tail}]
+const handle = await fs.open(filePath, "r");
+const stat = await handle.stat();
+const readSize = Math.min(stat.size, safeMaxBytes);
+const buffer = Buffer.alloc(readSize);
+await handle.read(buffer, 0, readSize, stat.size - readSize);
+
+let text = buffer.toString("utf8");
+if (stat.size > readSize) {           // read started mid-file
+  const firstNewline = text.indexOf("\n");
+  if (firstNewline === -1) return [];
+  text = text.slice(firstNewline + 1); // drop the partial first line
+}
+return text.split(/\r?\n/).filter((l) => l.length > 0).slice(-safeMaxLines);
+\end{lstlisting}
+
+File không tồn tại hoặc không đọc được trả về danh sách rỗng; cửa sổ khi đó chứa \code{(empty)}.
+Do đó backend vẫn chạy được khi máy chưa cài nginx.
+
+%------------------------------------------------------------------------------
+\subsection{Làm sạch log}
+
+Bộ làm sạch gồm 10 luật regex áp dụng tuần tự trên từng dòng, cộng một luật nhiều dòng cho khối khoá riêng PEM.
+Bảng \ref{tab:redact} liệt kê các luật. Địa chỉ IP được giữ lại vì đó là IoC chính.
+
+\begin{table}[h!]
+\centering
+\caption{Các luật làm sạch log}
+\label{tab:redact}
+\footnotesize
+\begin{tabularx}{\textwidth}{L{4.4cm} X}
+\toprule
+\textbf{Loại dữ liệu} & \textbf{Ví dụ trước $\rightarrow$ sau} \\
+\midrule
+Khối khoá riêng PEM & \code{-----BEGIN RSA PRIVATE KEY-----...} $\rightarrow$ \code{[REDACTED_PRIVATE_KEY]} \\
+Header Authorization & \code{Authorization: Bearer abc...} $\rightarrow$ \code{Authorization: Bearer [REDACTED]} \\
+Cookie / Set-Cookie & \code{Cookie: sid=...} $\rightarrow$ \code{Cookie: [REDACTED]} \\
+Cặp khoá--giá trị nhạy cảm & \code{password=hunter2}, \code{api_key=sk_live_...}, \code{token=...} $\rightarrow$ \code{...=[REDACTED]} \\
+Bearer / Basic đứng riêng & \code{Bearer eyJ...} $\rightarrow$ \code{Bearer [REDACTED]} \\
+JWT & \code{eyJ...\ .eyJ...\ .sig} $\rightarrow$ \code{[REDACTED_JWT]} \\
+Khoá truy cập AWS & \code{AKIAIOSFODNN7EXAMPLE} $\rightarrow$ \code{[REDACTED_AWS_KEY]} \\
+Mật khẩu trong URL & \code{https://bob:pass@host} $\rightarrow$ \code{https://bob:[REDACTED]@host} \\
+Email & \code{ops@example.com} $\rightarrow$ \code{[REDACTED_EMAIL]} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Làm sạch diễn ra \emph{trước} khi tính băm và trước khi lưu, nên cả nút suy luận lẫn CSDL đều không thấy bí mật.
+
+%------------------------------------------------------------------------------
+\subsection{Dịch vụ phân loại: single-flight và khử trùng lặp}
+
+\begin{lstlisting}[language=TypeScript, caption={Single-flight trong \code{triage.ts} (rút gọn)}, label={lst:singleflight}]
+let inFlight: Promise<TriageRunResult> | null = null;
+
+async run(force = false) {
+  if (inFlight) {                       // another run is active
+    const result = await inFlight;      // share its result
+    return { ...result, deduplicated: true, created: false };
+  }
+  const promise = execute(force);
+  inFlight = promise;
+  try { return await promise; }
+  finally { if (inFlight === promise) inFlight = null; }
+}
+
+// inside execute():
+if (!force) {
+  const existing = repository.findByWindowHash(window.windowHash);
+  if (existing) return { record: existing, deduplicated: true, created: false };
+}
+\end{lstlisting}
+
+Khối \code{finally} xoá \code{inFlight} cả khi lần chạy lỗi, nên một lỗi mạng không khoá vĩnh viễn dịch vụ.
+Ngoài ra, \code{index.ts} có cờ \code{pollInProgress} để bộ hẹn giờ không chồng lần chạy nếu một lần mất lâu hơn chu kỳ.
+
+%------------------------------------------------------------------------------
+\subsection{Client LLM}
+
+Client gửi một request \code{POST /v1/chat/completions} với:
+system prompt tĩnh (luật phân loại), user message gồm telemetry dạng JSON và cửa sổ log,
+\code{temperature = 0} để kết quả ổn định, \code{max_tokens = 512}, và \code{response_format}
+kiểu \code{json_schema} với \code{strict: true}.
+
+Đầu ra được kiểm tra qua bốn lớp: HTTP status, JSON của phản hồi, JSON trong \code{content}, và lược đồ Zod.
+Chính sách thử lại phân biệt lỗi tạm thời và lỗi vĩnh viễn:
+
+\begin{table}[h!]
+\centering
+\caption{Chính sách thử lại của client LLM}
+\label{tab:retry}
+\footnotesize
+\begin{tabularx}{\textwidth}{X c}
+\toprule
+\textbf{Lỗi} & \textbf{Thử lại?} \\
+\midrule
+Lỗi mạng, timeout, tunnel không phản hồi & Có \\
+HTTP 429, HTTP 5xx (ví dụ 530 khi tunnel chết) & Có \\
+HTTP 4xx khác (401 sai khoá, 400 request sai) & Không \\
+Phản hồi không phải JSON, \code{content} rỗng hoặc không phải JSON & Không \\
+\code{content} không khớp lược đồ & Không \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Thời gian chờ giữa các lần thử là $\min(2000, 250 \cdot 2^{k})$\,ms với $k$ là số lần đã thử;
+mặc định thử lại tối đa 2 lần, mỗi lần chờ phản hồi tối đa 120 giây (\code{LLM_TIMEOUT_MS}).
+
+%------------------------------------------------------------------------------
+\subsection{Lưu trữ}
+
+\code{openDatabase} bật \code{journal_mode = WAL}, \code{synchronous = NORMAL} (an toàn với WAL, ít \code{fsync} hơn)
+và \code{busy_timeout = 5000}. Bảng \code{incidents} có chỉ mục trên \code{timestamp}, \code{severity} và \code{window_hash}.
+IoC và biện pháp đề xuất được lưu dạng JSON; khi đọc lên, chúng được kiểm tra lại bằng Zod.
+Mọi câu lệnh dùng tham số (\code{?}), không ghép chuỗi SQL.
+
+%------------------------------------------------------------------------------
+\subsection{API, xác thực và SSE}
+
+\paragraph{Xác thực.}
+Token nhận vào và token cấu hình đều được băm SHA-256 rồi so sánh bằng \code{crypto.timingSafeEqual}.
+Băm trước khi so sánh làm hai chuỗi luôn dài bằng nhau (32 byte), nên thời gian so sánh không lộ độ dài hay tiền tố của token.
+Đăng nhập thành công đặt cookie \code{sentinel_session} với \code{HttpOnly}, \code{SameSite=Strict}, hạn 12 giờ,
+và \code{Secure} khi chạy production.
+
+\paragraph{Header bảo mật.}
+Middleware \code{secureHeaders} của Hono thêm \code{X-Content-Type-Options: nosniff}, \code{X-Frame-Options: SAMEORIGIN},
+\code{Strict-Transport-Security}, \code{Referrer-Policy: no-referrer}. Mỗi phản hồi có \code{X-Request-ID}
+để đối chiếu với log có cấu trúc.
+
+\paragraph{SSE.}
+Mỗi kết nối \code{/api/stream} đăng ký một listener vào \code{EventBus}. Khi có sự cố mới, dịch vụ phân loại gọi
+\code{events.publish(record)} và mọi listener ghi một sự kiện \code{new_incident} với \code{id} là mã sự cố.
+Cứ 15 giây máy chủ gửi \code{heartbeat} để proxy không đóng kết nối nhàn rỗi.
+Header \code{X-Accel-Buffering: no} tắt bộ đệm của nginx nếu có reverse proxy phía trước.
+Khi trình duyệt ngắt, listener được huỷ đăng ký.
+
+%------------------------------------------------------------------------------
+\subsection{Dashboard}
+
+Dashboard là một trang tĩnh (\code{index.html}, \code{app.js}, \code{style.css}) không có bước build.
+Trang gọi \code{/api/dashboard} khi tải, mở \code{EventSource} tới \code{/api/stream}, làm mới mỗi 30 giây,
+và gọi \code{/api/llm/status} để hiển thị trạng thái nút suy luận.
+Mọi dữ liệu từ máy chủ được đưa vào DOM bằng \code{textContent}; mã không dùng \code{innerHTML}.
+Điều này quan trọng vì tóm tắt và IoC do LLM sinh ra từ log mà kẻ tấn công kiểm soát được;
+hiển thị bằng \code{innerHTML} sẽ mở đường cho XSS.
+Hình \ref{fig:dashboard} là ảnh chụp dashboard sau khi chạy bốn kịch bản.
+
+\begin{figure}[h!]
+\centering
+\includegraphics[height=0.82\textheight]{dashboard.png}
+\caption{Dashboard sau bốn kịch bản (chế độ mock, xác thực tắt để chụp màn hình)}
+\label{fig:dashboard}
+\end{figure}
+
+%------------------------------------------------------------------------------
+\subsection{Nút suy luận trên Kaggle}
+
+Notebook \code{cloud_sentinel_kaggle.ipynb} gồm các bước:
+\begin{enumerate}
+  \item Kiểm tra GPU (\code{nvidia-smi}) và dung lượng đĩa.
+  \item Cài vLLM 0.32.0, sau đó cài lại \code{torchaudio 2.11.0} và \code{torchvision 0.28.0} bản CUDA 13.0
+  để khớp với PyTorch mà vLLM kéo về. Thiếu bước này, \code{import torchaudio} lỗi do lệch phiên bản CUDA.
+  Tải binary \code{cloudflared}.
+  \item Đọc \code{VLLM_API_KEY} và \code{HF_TOKEN} từ Kaggle Secrets; nếu thiếu khoá thì sinh ngẫu nhiên
+  (hàm \code{token_urlsafe} của module \code{secrets}).
+  \item Kiểm tra mã mô hình tồn tại trên Hugging Face trước khi khởi động (tránh chờ 20 phút rồi mới lỗi).
+  \item Khởi động vLLM nền, ghi log ra \code{vllm.log}, chờ \code{/health} trả về tối đa 20 phút.
+  \item Khởi động \code{cloudflared tunnel --url http://127.0.0.1:8000 --protocol http2}, đọc URL công khai từ log.
+  \item Gọi thử \code{GET /v1/models} qua URL công khai.
+  \item Ô theo dõi: in các dòng \code{Received request} / \code{Generated response} từ \code{vllm.log} và
+  kiểm tra tunnel mỗi 60 giây, giữ phiên hoạt động tới 12 giờ.
+\end{enumerate}
+
+\paragraph{Sự cố khi triển khai.}
+Ở lần chạy đầu, vLLM 0.32.0 dừng ngay với lỗi \code{unrecognized arguments: --disable-log-requests}
+(nội dung \code{vllm.log} còn lưu trong kho mã). Cờ này đã bị bỏ ở phiên bản mới; notebook được sửa để dùng
+\code{--enable-log-requests}. Đây là ví dụ điển hình của rủi ro khi phụ thuộc vào môi trường notebook
+cài gói mới nhất: cần ghim phiên bản và kiểm tra cờ dòng lệnh theo đúng phiên bản.
+
+%------------------------------------------------------------------------------
+\subsection{LLM giả lập}
+
+\code{scripts/mock-llm.mjs} là một máy chủ HTTP nhỏ hiện thực \code{POST /v1/chat/completions}.
+Nó phân loại bằng luật: từ 2 dòng \code{Failed password} trở lên $\rightarrow$ \code{BRUTE_FORCE/HIGH};
+có đường dẫn nhạy cảm $\rightarrow$ \code{PROBE_SCAN/MEDIUM}; một lỗi đăng nhập $\rightarrow$ \code{AUTH_FAILURE/LOW};
+còn lại $\rightarrow$ \code{BENIGN/LOW}. Mock trả đúng định dạng phản hồi của API OpenAI, nên backend dùng cùng client
+cho mock và vLLM thật. Nhờ đó toàn bộ hệ thống chạy được trên laptop không có GPU và không có mạng.
+\code{scripts/seed-logs.mjs} ghi sẵn ba kịch bản log (A: brute force SSH, B: dò quét web, C: lưu lượng bình thường).
