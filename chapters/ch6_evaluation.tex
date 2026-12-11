@@ -1,193 +1,49 @@
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-\section{Kiểm thử và đánh giá}
-\label{sec:eval}
+\section{Kết luận và hướng phát triển}
+\label{sec:conclusion}
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
-Chương này gồm ba phần: kiểm thử tự động (mục \ref{sec:unit}), kiểm thử đầu-cuối với LLM giả lập
-(mục \ref{sec:e2e}) và đánh giá các hạn chế phát hiện được (mục \ref{sec:limits}).
-
-\paragraph{Môi trường.}
-Windows 11, Node.js 22.23.5, Vitest 5.0.5. Kiểm thử đầu-cuối chạy backend bằng \code{tsx} và mock LLM trên cùng máy,
-với file log, CSDL và cổng riêng (18501, 18000) để không ảnh hưởng dữ liệu mẫu trong kho mã.
-
 %------------------------------------------------------------------------------
-\subsection{Kiểm thử tự động}
-\label{sec:unit}
+\subsection{Kết quả đạt được}
 
-Lệnh \code{npm run typecheck} không báo lỗi. Lệnh \code{npm test} chạy \textbf{86/86 ca kiểm thử đạt} trong 9 file, tổng thời gian 3,19 giây.
-Kiểm thử không cần mạng hay GPU: CSDL là file tạm, \code{fetch} và \code{sleep} được thay bằng hàm giả.
+Đề tài đã thiết kế, hiện thực và triển khai hoàn chỉnh hệ thống \textbf{Cloud Sentinel} --- trợ lý phân loại sự cố bảo mật tự động từ nhật ký hệ thống, đáp ứng đầy đủ bốn mục tiêu đặt ra ban đầu:
 
-\begin{table}[h!]
-\centering
-\caption{Kết quả kiểm thử tự động theo file}
-\label{tab:unit}
-\footnotesize
-\begin{tabularx}{\textwidth}{L{3.4cm} c X}
-\toprule
-\textbf{File} & \textbf{Số ca} & \textbf{Nội dung kiểm tra} \\
-\midrule
-\code{collector.test.ts} & 20 & 8 loại dữ liệu nhạy cảm bị xoá, IP được giữ; khối khoá riêng nhiều dòng; đọc phần cuối file (CRLF, cắt giữa dòng, file rỗng, file không tồn tại); băm ổn định; giới hạn dòng. \\
-\code{api.test.ts} & 18 & Health/readiness không cần xác thực; file tĩnh; 401 khi thiếu token; cookie phiên; lọc và tìm kiếm; 400 khi \code{severity} sai; kích hoạt phân tích; 429 khi vượt giới hạn; SSE gửi \code{connected}. \\
-\code{config.test.ts} & 10 & Giá trị mặc định; remote mode thiếu URL/khoá; token yếu ở production; cổng sai; webhook sai; chuẩn hoá URL. \\
-\code{llmClient.test.ts} & 10 & Request có xác thực và \code{json_schema}; thử lại lỗi 5xx và lỗi mạng; không thử lại 4xx và sai lược đồ; completion rỗng; kiểm tra trạng thái và cache. \\
-\code{schema.test.ts} & 7 & Chấp nhận đánh giá hợp lệ; từ chối enum lạ, trường thừa, IoC sai; JSON Schema chặt. \\
-\code{triage.test.ts} & 6 & Tạo và lưu sự cố; bỏ qua cửa sổ trùng; \code{force}; 5 lời gọi đồng thời chỉ gọi LLM 1 lần; webhook; giải phóng khoá sau lỗi. \\
-\code{schema.db.test.ts} & 6 & Thêm/đọc; thứ tự mới nhất trước; tìm theo băm; đếm; xoá theo hạn lưu; giới hạn \code{limit}. \\
-\code{webhook.test.ts} & 5 & Định dạng Discord và Slack; không gửi mức LOW; lỗi HTTP; không làm gì khi thiếu URL. \\
-\code{telemetry.test.ts} & 4 & Giá trị dự phòng khi tắt IMDS, khi IMDS lỗi hoặc trả lỗi; cắt ngắn instance ID. \\
-\midrule
-\textbf{Tổng} & \textbf{86} & \textbf{86 đạt, 0 lỗi} \\
-\bottomrule
-\end{tabularx}
-\end{table}
-
-%------------------------------------------------------------------------------
-\subsection{Kiểm thử đầu-cuối với LLM giả lập}
-\label{sec:e2e}
-
-Một script Node.js thực hiện các bước sau trên hệ thống đang chạy: kiểm tra xác thực, ghi từng kịch bản log rồi kích hoạt phân tích,
-kiểm tra giới hạn tần suất, gửi kích hoạt đồng thời, đo độ trễ, và lắng nghe SSE suốt quá trình.
-
-\subsubsection{Phân loại theo kịch bản}
-
-Ngoài ba kịch bản A, B, C có sẵn, nhóm thêm kịch bản D chứa bí mật trong log để kiểm tra bộ làm sạch.
-Bảng \ref{tab:e2e-scen} ghi kết quả. Cả bốn kịch bản cho đúng loại và mức độ mong đợi.
-
-\begin{table}[h!]
-\centering
-\caption{Kết quả phân loại các kịch bản (LLM giả lập)}
-\label{tab:e2e-scen}
-\footnotesize
-\begin{tabularx}{\textwidth}{c X L{2.5cm} c L{3.2cm}}
-\toprule
-\textbf{KB} & \textbf{Đầu vào} & \textbf{Loại} & \textbf{Mức độ} & \textbf{IoC chính} \\
-\midrule
-A & 4 dòng \code{Failed password} từ 185.220.101.45 (admin, root, guest) & \code{BRUTE_FORCE} & HIGH & 185.220.101.45 / admin \\
-B & 4 request 404 tới \code{/.env}, \code{/wp-login.php}, \code{/phpmyadmin}, \code{/actuator/health} & \code{PROBE_SCAN} & MEDIUM & 203.0.113.9 / \code{/.env} \\
-C & \code{GET /}, \code{GET /health} trả 200 & \code{BENIGN} & LOW & 198.51.100.7 \\
-D & 1 lỗi SSH + 4 request web chứa API key, mật khẩu, token, JWT, khoá AWS, email, mật khẩu trong URL & \code{PROBE_SCAN} & MEDIUM & 192.0.2.77 / \code{/.env?api_key=} \code{[REDACTED]...} \\
-\bottomrule
-\end{tabularx}
-\end{table}
-
-\subsubsection{Hiệu quả làm sạch}
-
-Đoạn \ref{lst:sanitized} là cửa sổ log của kịch bản D đúng như được lưu trong CSDL và gửi tới LLM.
-Tất cả 7 bí mật đều bị xoá; IP nguồn, đường dẫn và mã trạng thái vẫn còn để phân tích.
-Bí mật cũng không xuất hiện trong IoC do LLM trả về, vì LLM chỉ thấy bản đã làm sạch.
-
-\begin{lstlisting}[caption={Cửa sổ log kịch bản D sau khi làm sạch}, label={lst:sanitized}, numbers=none, basicstyle=\ttfamily\scriptsize]
-=== AUTH_LOG ===
-Oct 19 15:20:01 sentinel-vm sshd[4201]: Failed password for invalid user deploy from 192.0.2.77 port 40001 ssh2
-=== ACCESS_LOG ===
-192.0.2.77 - - [...] "GET /.env?api_key=[REDACTED]&password=[REDACTED] HTTP/1.1" 404 153 "-" "curl/8.0"
-192.0.2.77 - - [...] "GET /login?token=[REDACTED] HTTP/1.1" 401 0 "-" "Authorization: Bearer [REDACTED]
-192.0.2.77 - - [...] "GET /backup?key=[REDACTED_AWS_KEY]&owner=[REDACTED_EMAIL] HTTP/1.1" 404 0 "-" "Mozilla/5.0"
-192.0.2.77 - - [...] "GET /git?repo=https://bob:[REDACTED]@git.example.com/x.git HTTP/1.1" 404 0 "-" "Mozilla/5.0"
-\end{lstlisting}
-
-\subsubsection{Xác thực, giới hạn tần suất và đồng thời}
-
-\begin{table}[h!]
-\centering
-\caption{Kết quả kiểm thử xác thực, giới hạn tần suất và đồng thời}
-\label{tab:e2e-sec}
-\footnotesize
-\begin{tabularx}{\textwidth}{X L{6.2cm}}
-\toprule
-\textbf{Ca kiểm thử} & \textbf{Kết quả} \\
-\midrule
-\code{GET /api/dashboard} không token / token sai / token đúng & 401 / 401 / 200 \\
-\code{POST /api/triage/trigger} không token & 401 \\
-\code{POST /api/session} token sai / token đúng & 401 / 200, cookie \code{HttpOnly; SameSite=Strict; Max-Age=43200} \\
-\code{GET /healthz} không token & 200 \\
-Header bảo mật & \code{nosniff}, \code{SAMEORIGIN}, HSTS, \code{no-referrer}, \code{X-Request-ID} \\
-\code{GET /api/incidents?severity=BOGUS} & 400 \\
-7 lần kích hoạt liên tiếp từ cùng một client & 200 $\times$ 6, lần thứ 7 trả 429 \\
-5 lần kích hoạt đồng thời (\code{force}) & 5 phản hồi 200, cùng mã sự cố \#12; 1 phản hồi \code{created=true}, 4 phản hồi \code{deduplicated=true}; CSDL tăng đúng 1 dòng \\
-SSE trong suốt phiên kiểm thử & 1 sự kiện \code{connected} + 31 sự kiện \code{new_incident}, đúng bằng số sự cố được tạo \\
-\bottomrule
-\end{tabularx}
-\end{table}
-
-Kết quả đồng thời xác nhận single-flight hoạt động với request HTTP thật: năm lời gọi chỉ tạo một request tới LLM.
-Với vLLM thật, điều này có nghĩa là năm người bấm nút cùng lúc chỉ tốn một lượt suy luận GPU.
-
-\subsubsection{Độ trễ phần backend}
-
-Với LLM giả lập trả lời gần như tức thì, độ trễ đo được phản ánh chi phí của chính backend
-(đọc file, làm sạch, băm, gọi HTTP cục bộ, kiểm tra lược đồ, ghi SQLite, phát SSE).
-Bảng \ref{tab:latency} tổng hợp 20 lần kích hoạt liên tiếp với kịch bản A.
-
-\begin{table}[h!]
-\centering
-\caption{Độ trễ với LLM giả lập (20 lần, đơn vị ms)}
-\label{tab:latency}
-\footnotesize
-\begin{tabular}{lccccc}
-\toprule
-\textbf{Đại lượng} & \textbf{min} & \textbf{p50} & \textbf{p95} & \textbf{max} & \textbf{trung bình} \\
-\midrule
-Round-trip \code{POST /api/triage/trigger} & 3,0 & 3,4 & 4,2 & 4,2 & 3,5 \\
-\code{latency_ms} lưu trong CSDL (gọi LLM + kiểm tra) & 1 & 1 & 2 & 2 & 1,1 \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-Chi phí backend dưới 5\,ms mỗi lần, nhỏ không đáng kể so với thời gian suy luận của một LLM 9 tỉ tham số
-(thường tính bằng giây). Như vậy độ trễ đầu-cuối khi chạy thật gần như hoàn toàn do nút GPU và tunnel quyết định.
-
-\subsubsection{Đánh giá với nút suy luận thật}
-
-\todo[inline]{Chưa có số liệu đo với vLLM thật trên Kaggle: kho mã chỉ còn \code{vllm.log} của lần chạy lỗi.
-Nhóm cần chạy notebook, chạy ba kịch bản A/B/C qua tunnel, rồi điền bảng dưới (lấy \code{latency_ms} từ CSDL,
-thời gian khởi động từ ô ``Start vLLM'', bộ nhớ GPU từ \code{nvidia-smi}).}
-
-\begin{table}[h!]
-\centering
-\caption{Số liệu với vLLM trên GPU T4 (cần bổ sung)}
-\label{tab:remote}
-\footnotesize
-\begin{tabular}{lc}
-\toprule
-\textbf{Đại lượng} & \textbf{Giá trị} \\
-\midrule
-Thời gian cài đặt + khởi động vLLM tới \code{/health} & \textcolor{red}{[...]} \\
-Bộ nhớ GPU sử dụng (\code{nvidia-smi}) & \textcolor{red}{[...]} GB / 15 GB \\
-\code{latency_ms} kịch bản A / B / C & \textcolor{red}{[...]} / \textcolor{red}{[...]} / \textcolor{red}{[...]} ms \\
-Phân loại đúng (A/B/C) & \textcolor{red}{[...]} / 3 \\
-Số lần lỗi lược đồ & \textcolor{red}{[...]} \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-%------------------------------------------------------------------------------
-\subsection{Hạn chế phát hiện được}
-\label{sec:limits}
-
-Quá trình kiểm thử và đọc mã chỉ ra các hạn chế sau. Mỗi mục ghi rõ nguyên nhân và hướng sửa.
-
-\begin{enumerate}[label=H\arabic*.]
-  \item \textbf{Cookie phiên chứa chính API token.} \code{auth.login} đặt giá trị cookie bằng token gốc
-  (kiểm thử thấy \code{sentinel_session=<token>}). Cookie là \code{HttpOnly} nên JavaScript không đọc được,
-  nhưng nếu cookie bị lộ (qua log proxy, máy dùng chung) thì lộ luôn token dùng cho mọi API.
-  Hướng sửa: sinh mã phiên ngẫu nhiên, lưu ánh xạ phía máy chủ, hoặc ký cookie bằng HMAC kèm thời hạn.
-  \item \textbf{Giới hạn tần suất tin header \code{X-Forwarded-For}.} Khoá giới hạn lấy từ header này nếu có,
-  nên client có thể đổi giá trị header để vượt giới hạn (script kiểm thử đã phải dùng đúng cách này để gửi nhiều kích hoạt).
-  Hướng sửa: chỉ tin header khi request đến từ reverse proxy đã biết; ngược lại dùng địa chỉ socket.
-  \item \textbf{\code{RETENTION_DAYS} chưa được áp dụng.} Biến được kiểm tra trong cấu hình và hàm \code{purgeOlderThan}
-  đã được kiểm thử, nhưng \code{index.ts} không gọi hàm này, nên CSDL tăng không giới hạn.
-  Hướng sửa: gọi \code{purgeOlderThan} định kỳ (ví dụ mỗi ngày một lần).
-  \item \textbf{Mock LLM không có \code{/v1/models}.} Trạng thái nút suy luận trên dashboard hiện \emph{Offline} (HTTP 404)
-  trong chế độ mock dù phân tích vẫn chạy bình thường (Hình \ref{fig:dashboard}). Hướng sửa: thêm route này vào mock.
-  \item \textbf{\code{LLM_MODE} chỉ dùng để kiểm tra cấu hình.} Cả hai chế độ dùng cùng client HTTP;
-  chế độ mock chỉ khác ở URL. Điều này đơn giản và đúng tinh thần environment parity, nhưng tên biến dễ gây hiểu nhầm.
-  \item \textbf{Tải CPU bằng 0 trên Windows.} \code{os.loadavg()} luôn trả về 0 trên Windows. Trên Linux (máy ảo đích) số liệu đúng.
-  \item \textbf{Cửa sổ cố định 25 dòng mỗi file.} Một đợt tấn công dài hơn 25 dòng giữa hai lần quét
-  chỉ được thấy một phần; một đợt ngắn bị nhiều dòng bình thường đẩy ra khỏi cửa sổ có thể bị bỏ sót.
-  \item \textbf{Một tiến trình.} Single-flight và giới hạn tần suất nằm trong bộ nhớ; nhiều bản sao backend sẽ không phối hợp với nhau.
-  \item \textbf{URL tunnel tạm thời.} Mỗi phiên Kaggle tạo URL mới, phải sửa \code{.env.local} và khởi động lại backend.
-  \item \textbf{Prompt injection vẫn làm sai được kết luận.} Thiết kế chặn được việc \emph{hành động} theo chỉ thị trong log,
-  nhưng không chặn được việc mô hình bị dẫn dắt để phân loại một cuộc tấn công thành \code{BENIGN}.
-  \item \textbf{Chưa triển khai Docker và OCI.} Phần triển khai trên máy ảo mới dừng ở thiết kế; metadata OCI hiện được mô phỏng.
+\begin{enumerate}
+  \item \textbf{Kiến trúc đám mây tách rời và triển khai thực tế bằng IaC:} Toàn bộ hạ tầng trên AWS (\code{ap-southeast-1}) được tự động hóa bằng Terraform trong giới hạn gói Free Tier. Hệ thống kết hợp mạng phân phối biên Amazon CloudFront (chấm dứt TLS và phân phối giao diện HTTPS) với máy chủ EC2 \code{t3.micro} được cô lập hoàn toàn khỏi truy cập trực tiếp từ Internet, quản trị không mở cổng SSH qua AWS SSM Session Manager và quản lý tập trung khóa bí mật qua SSM Parameter Store.
+  \item \textbf{Đường ống thu thập log an toàn và tối ưu tài nguyên:} Tác nhân giám sát vận hành ở chế độ chỉ đọc dưới tài khoản không đặc quyền, tuyệt đối không sử dụng các API thực thi lệnh hệ điều hành. Dữ liệu log được ẩn danh hóa thông tin nhạy cảm ngay tại máy chủ, gom lô thích ứng theo ngưỡng dòng hoặc thời gian chờ, đồng thời áp dụng mã băm SHA-256 và cơ chế \emph{single-flight} để loại bỏ các lượt gọi LLM trùng lặp.
+  \item \textbf{Suy luận phân loại có cấu trúc với DeepSeek API:} Chuyển đổi thành công nút suy luận sang dịch vụ DeepSeek API (\code{deepseek-flash}) với chế độ suy luận mức cao (\code{thinking: enabled}, \code{effort: high}) và định dạng đầu ra \code{json_object}, kết hợp lớp kiểm định lược đồ Zod 4 nghiêm ngặt. Thực nghiệm cho thấy mô hình có khả năng liên kết chéo dữ liệu giữa log xác thực SSH và log truy cập web để trích xuất chỉ dấu xâm nhập (IoC) chính xác, giữ nguyên khả năng chuyển đổi linh hoạt sang mô hình giả lập cục bộ hoặc nút GPU tự vận hành.
+  \item \textbf{Giám sát thời gian thực và kiểm chứng toàn diện:} Hoàn thiện bảng điều khiển web cập nhật luồng log và sự cố tức thời qua Server-Sent Events (SSE), tích hợp cảnh báo webhook cho sự cố nghiêm trọng, cùng bộ 108 kịch bản kiểm thử tự động (Vitest), 12 bước kiểm thử toàn trình cục bộ và 7 hạng mục kiểm tra triển khai thực tế trên CloudFront đều đạt kết quả tốt.
 \end{enumerate}
+
+%------------------------------------------------------------------------------
+\subsection{Hạn chế của hệ thống}
+
+Bên cạnh những kết quả đạt được, hệ thống vẫn còn một số hạn chế về quy mô và tự động hóa vận hành:
+\begin{itemize}
+  \item \textbf{Mô hình giám sát đơn nút:} Hệ thống hiện chỉ thu thập và lưu trữ sự cố cục bộ cho một máy chủ duy nhất bằng SQLite và khóa đồng bộ trong bộ nhớ, chưa hỗ trợ giám sát tập trung nhiều máy chủ vệ tinh hoặc chạy đa bản sao backend.
+  \item \textbf{Chưa tự động hóa hoàn toàn tác vụ bảo trì:} Kịch bản sao lưu cơ sở dữ liệu lên Amazon S3 (\code{backup.sh}) và hàm dọn dẹp bản ghi quá hạn (\code{RETENTION_DAYS}) đã được xây dựng nhưng chưa lập lịch thực thi định kỳ; quy trình diễn tập khôi phục dữ liệu và xác nhận nhận email cảnh báo qua Amazon SNS chưa được kiểm chứng đầy đủ.
+  \item \textbf{Phòng vệ lớp biên và phân quyền truy cập:} Điểm cuối CloudFront công khai hiện dựa vào mã xác thực vận hành duy nhất và giới hạn tần suất, chưa tích hợp tường lửa ứng dụng web (AWS WAF), danh sách cho phép IP hay phân quyền nhiều vai trò người dùng.
+  \item \textbf{Khả năng truy vết lập luận và kiểm thử giao diện:} Chuỗi suy luận trung gian (\code{reasoning_content}) từ DeepSeek chưa được lưu trữ để người vận hành đối chiếu; giao diện mới chỉ hỗ trợ lọc trên 25 sự cố gần nhất và chưa có bộ kiểm thử tự động hóa thao tác trình duyệt cũng như kiểm thử chịu tải.
+\end{itemize}
+
+%------------------------------------------------------------------------------
+\subsection{Hướng phát triển}
+
+Để nâng cao tính sẵn sàng, khả năng mở rộng và độ tin cậy trong môi trường vận hành thực tế, đề tài có thể được phát triển theo bốn hướng chính (Bảng~\ref{tab:future-work}):
+
+\begin{table}[h!]
+\centering
+\caption{Định hướng phát triển và mở rộng hệ thống Cloud Sentinel}
+\label{tab:future-work}
+\footnotesize
+\begin{tabularx}{\textwidth}{L{4.2cm} X}
+\toprule
+\textbf{Hướng phát triển} & \textbf{Giải pháp kỹ thuật đề xuất} \\
+\midrule
+Hoàn thiện tự động hóa vận hành và bảo vệ biên & Lập lịch chạy tự động tác vụ sao lưu SQLite lên S3 bằng \code{systemd} timer kèm diễn tập khôi phục; kích hoạt lịch dọn dẹp dữ liệu cũ; bổ sung AWS WAF (Managed Rules, giới hạn theo vùng/IP) trước CloudFront và tích hợp xác thực OAuth2/OIDC. \\
+Mở rộng sang kiến trúc đa nút (Multi-host) & Tách bộ đọc và làm sạch log thành agent nhẹ cài đặt trên nhiều máy chủ, gửi sự kiện log về trung tâm qua hàng đợi tin nhắn (Amazon SQS hoặc Kinesis Data Streams) và chuyển kho lưu trữ sang cơ sở dữ liệu quản lý (Amazon RDS PostgreSQL) để hỗ trợ cân bằng tải đa bản sao. \\
+Nâng cao năng lực phân tích AI và phản ứng có kiểm soát & Lưu trữ tùy chọn trường \code{reasoning_content} để tăng tính giải thích cho chuyên viên bảo mật; xây dựng bộ dữ liệu log chuẩn để đánh giá định lượng độ chính xác phân loại; bổ sung quy trình phản ứng bán tự động có con người phê duyệt (Human-in-the-loop) cho phép chặn IP trực tiếp trên AWS WAF hoặc Security Group. \\
+Hoàn thiện giao diện và kiểm thử hiệu năng & Kết nối bảng sự cố trên giao diện với phân trang phía máy chủ (\code{GET /api/incidents}) để tra cứu toàn bộ lịch sử; bổ sung kiểm thử tự động đầu-cuối trên trình duyệt và kiểm thử chịu tải với lưu lượng log mật độ cao. \\
+\bottomrule
+\end{tabularx}
+\end{table}

@@ -5,270 +5,153 @@
 
 %------------------------------------------------------------------------------
 \subsection{Kiến trúc tổng thể}
-\label{sec:arch}
 
-Hình \ref{fig:arch} trình bày kiến trúc triển khai. Hệ thống gồm ba vùng:
-\begin{enumerate}
-  \item \textbf{Máy chủ được giám sát} (laptop hoặc máy ảo OCI): chứa file log, backend Cloud Sentinel, CSDL SQLite và dashboard tĩnh.
-  Đây là nơi duy nhất thấy log thô.
-  \item \textbf{Cloudflare edge}: chuyển tiếp HTTPS từ URL công khai \code{*.trycloudflare.com} vào phiên Kaggle.
-  \item \textbf{Nút suy luận Kaggle}: vLLM phục vụ mô hình Qwen3.5-9B (AWQ 4-bit) trên một GPU T4,
-  và tiến trình \code{cloudflared} giữ kết nối ra Cloudflare.
-\end{enumerate}
-Mọi kết nối mạng đều do phía bên trong mở ra: backend gọi ra tunnel, \code{cloudflared} gọi ra Cloudflare.
-Không vùng nào cần mở cổng vào từ Internet, trừ cổng dashboard 8501 nếu người vận hành muốn truy cập từ xa.
+Cloud Sentinel được thiết kế theo mô hình tách biệt giữa \textbf{tác nhân giám sát tại nút (in-host agent)} và \textbf{dịch vụ suy luận AI từ xa}. Toàn bộ thành phần thu thập, làm sạch log, lưu trữ sự cố và phục vụ giao diện quản trị được đóng gói trong một tiến trình duy nhất trên máy ảo Amazon EC2, giao tiếp ra ngoài với DeepSeek API qua giao thức HTTPS và phân phối giao diện người dùng qua mạng biên Amazon CloudFront (Hình~\ref{fig:aws-arch}).
 
 \begin{figure}[h!]
-\centering
-\begin{tikzpicture}[
-  font=\footnotesize,
-  box/.style={draw, rounded corners, minimum width=3.0cm, minimum height=0.8cm, align=center, fill=white},
-  store/.style={draw, cylinder, shape border rotate=90, aspect=0.25, minimum width=2.2cm, minimum height=1.0cm, align=center, fill=white},
-  zone/.style={draw, dashed, rounded corners, inner sep=0.3cm},
-  arr/.style={-{Stealth}, thick},
-  darr/.style={-{Stealth}, thick, dashed}]
-
-  % Máy chủ: cột A (x=0) và cột B (x=4.4), các hàng cách nhau 1.6cm
-  \node[box, fill=gray!10] (logs)      at (0,0)     {auth.log\\access.log};
-  \node[store]             (db)        at (0,-1.6)  {SQLite\\WAL};
-  \node[box]               (api)       at (0,-3.2)  {Hono API\\REST + SSE};
-  \node[box]               (collector) at (4.4,0)   {Collector\\(tail + sanitize + SHA-256)};
-  \node[box]               (triage)    at (4.4,-1.6) {Triage service\\(single-flight)};
-  \node[box]               (client)    at (4.4,-3.2) {LLM client\\(retry + Zod)};
-  \node[box]               (telemetry) at (4.4,-4.8) {Telemetry\\(os + IMDSv2)};
-  \begin{scope}[on background layer]
-    \node[zone, fill=blue!4, fit=(logs)(collector)(telemetry)(api),
-          label={[anchor=south west, inner sep=2pt]north west:\textbf{Máy chủ được giám sát (laptop / OCI A1)}}] (host) {};
-  \end{scope}
-
-  % Bên ngoài máy chủ
-  \node[box] (ui)   at (0,-6.6)   {Dashboard\\(trình duyệt)};
-  \node[box] (hook) at (10.2,-6.6) {Discord / Slack\\webhook};
-
-  % Kaggle và Cloudflare: cột C (x=10.2)
-  \node[box, fill=green!10] (gpu)  at (10.2,1.6)  {Qwen3.5-9B AWQ\\GPU T4, FP16};
-  \node[box]                (vllm) at (10.2,0)    {vLLM :8000\\\code{--api-key}};
-  \node[box]                (cfd)  at (10.2,-1.6) {cloudflared\\(outbound)};
-  \begin{scope}[on background layer]
-    \node[zone, fill=green!4, fit=(gpu)(cfd),
-          label={[anchor=south west, inner sep=2pt]north west:\textbf{Kaggle (phiên tối đa 12 giờ)}}] (kaggle) {};
-  \end{scope}
-  \node[box, fill=orange!10] (cf) at (10.2,-3.2) {Cloudflare edge\\\code{*.trycloudflare.com}};
-
-  \draw[arr] (logs) -- node[above]{đọc} (collector);
-  \draw[arr] (collector) -- (triage);
-  \draw[arr] (triage) -- (client);
-  \draw[arr] (telemetry) -- (client);
-  \draw[arr] (triage) -- node[above]{ghi} (db);
-  \draw[arr] (db) -- node[left]{đọc} (api);
-  \draw[arr] (api) -- node[left]{HTTP + SSE} (ui);
-  \draw[darr] (triage.east) -- ++(1.4,0) |- node[pos=0.3, right]{HIGH / CRITICAL} (hook.west);
-  \draw[arr] (client) -- node[pos=0.4, above, fill=white, inner sep=1pt]{HTTPS POST} (cf);
-  \draw[arr] (cfd) -- node[right]{tunnel} (cf);
-  \draw[arr] (cfd) -- (vllm);
-  \draw[arr] (vllm) -- (gpu);
-\end{tikzpicture}
-\caption{Kiến trúc triển khai của Cloud Sentinel}
-\label{fig:arch}
+  \centering
+  \includegraphics[width=\textwidth]{Cloud-sentinel.drawio.png}
+  \caption{Kiến trúc triển khai Cloud Sentinel trên hạ tầng AWS và kết nối DeepSeek API}
+  \label{fig:aws-arch}
 \end{figure}
 
-%------------------------------------------------------------------------------
-\subsection{Phân chia trách nhiệm giữa hai nút}
+Luồng xử lý dữ liệu khép kín trong hệ thống gồm sáu bước chính:
+\begin{enumerate}
+  \item \textbf{Thu thập tăng dần:} Bộ đọc log theo dõi phần cuối hai tệp nhật ký hệ thống (\code{/var/log/auth.log} và \code{/var/log/nginx/access.log}) ở chế độ chỉ đọc, chỉ nạp các byte mới phát sinh kể từ lần đọc trước.
+  \item \textbf{Làm sạch và gom lô:} Các dòng log được loại bỏ thông tin nhạy cảm ngay trên máy chủ, đưa vào bộ đệm vòng (ring buffer) để phát trực tiếp lên giao diện và gom thành lô phân tích theo ngưỡng số dòng hoặc thời gian chờ.
+  \item \textbf{Chống trùng lặp và gắn ngữ cảnh:} Hệ thống tính mã băm SHA-256 của cửa sổ log để bỏ qua các lô đã phân tích, đồng thời thu thập chỉ số tài nguyên và siêu dữ liệu máy ảo qua AWS IMDSv2.
+  \item \textbf{Suy luận phân loại từ xa:} Dữ liệu đã làm sạch được gửi tới DeepSeek API (\code{deepseek-flash}) với chế độ suy luận bật để đánh giá mức độ rủi ro và trích xuất chỉ dấu xâm nhập (IoC).
+  \item \textbf{Kiểm định và lưu trữ:} Phản hồi JSON từ mô hình được kiểm tra nghiêm ngặt theo lược đồ Zod trước khi ghi vào cơ sở dữ liệu SQLite (chế độ WAL).
+  \item \textbf{Cập nhật và cảnh báo:} Sự cố mới được đẩy tức thời tới trình duyệt thông qua Server-Sent Events (SSE) và gửi cảnh báo tự động khi mức độ đạt \code{HIGH} hoặc \code{CRITICAL}.
+\end{enumerate}
 
-Quyết định thiết kế chính là \emph{không} đặt LLM trên máy chủ được giám sát. Bảng \ref{tab:split} so sánh hai nút.
+%------------------------------------------------------------------------------
+\subsection{Thiết kế hạ tầng mạng và bảo mật trên AWS}
+
+Hạ tầng đám mây được triển khai tại vùng \code{ap-southeast-1} (Singapore) theo nguyên tắc cô lập máy chủ gốc và tối thiểu hóa bề mặt tấn công, tối ưu trong giới hạn AWS Free Tier (Bảng~\ref{tab:aws-design}).
 
 \begin{table}[h!]
 \centering
-\caption{So sánh nút thu thập và nút suy luận}
-\label{tab:split}
+\caption{Phân rã các thành phần hạ tầng AWS trong thiết kế Cloud Sentinel}
+\label{tab:aws-design}
 \footnotesize
-\begin{tabularx}{\textwidth}{L{3.2cm} X X}
+\begin{tabularx}{\textwidth}{L{4.2cm} X}
 \toprule
-& \textbf{Nút thu thập (backend)} & \textbf{Nút suy luận (Kaggle)} \\
+\textbf{Thành phần AWS} & \textbf{Thiết kế cấu hình và vai trò} \\
 \midrule
-Tài nguyên & CPU nhỏ, vài trăm MB RAM & GPU T4 16\,GB \\
-Vòng đời & Chạy liên tục & Bật theo phiên, tối đa 12 giờ \\
-Mô hình dịch vụ & IaaS (máy ảo) & Notebook có GPU (gần PaaS) \\
-Thấy log thô & Có & Không, chỉ thấy log đã làm sạch \\
-Quyền & Chỉ đọc log; không thực thi lệnh & Chỉ sinh văn bản; không truy cập máy chủ \\
-Trạng thái & CSDL sự cố, băm cửa sổ & Không trạng thái (trừ prefix cache) \\
-Thay thế được & Cấu hình qua \code{.env} & Bất kỳ máy chủ tương thích OpenAI (vLLM, mock) \\
+Mạng ảo (VPC) & Mạng riêng \code{10.42.0.0/16} với một Public Subnet \code{10.42.1.0/24} chứa máy chủ giám sát. \\
+Lớp biên CloudFront & Chấm dứt kết nối HTTPS công khai bằng chứng chỉ mặc định \code{*.cloudfront.net}, tự động chuyển hướng HTTP sang HTTPS và tắt bộ nhớ đệm (\code{Managed-CachingDisabled}) để truyền luồng SSE không bị trễ. \\
+Nhóm bảo mật (Security Group) & Chỉ mở cổng \code{80} cho dải IP định danh của CloudFront (\code{com.amazonaws.global.cloudfront.origin-facing}). Khóa hoàn toàn truy cập trực tiếp từ Internet tới địa chỉ IP công khai của EC2 trên các cổng \code{80}, \code{443} và \code{8501}. \\
+Máy chủ tính toán (EC2) & Máy ảo \code{t3.micro} chạy Ubuntu 24.04 LTS. Nginx lắng nghe nội bộ cổng \code{80} làm reverse proxy chuyển tiếp về backend tại \code{127.0.0.1:8501}, đồng thời ghi nhận log truy cập web thực tế. \\
+Quản trị không mở cổng & Quản trị viên kết nối tới \code{127.0.0.1:8501} thông qua đường hầm chuyển tiếp cổng của AWS SSM Session Manager thay vì mở cổng SSH (\code{22}) ra Internet. \\
+Quản lý bí mật \& IAM & Khóa API DeepSeek và mã xác thực vận hành lưu mã hóa tại SSM Parameter Store, được nạp lúc khởi động thông qua quyền tối thiểu từ IAM Instance Profile. \\
+Sao lưu, giám sát \& ngân sách & Sao lưu SQLite lên Amazon S3 (bucket riêng tư); đẩy log vận hành đã làm sạch lên CloudWatch Logs; kích hoạt CloudWatch Alarms gửi email cảnh báo qua Amazon SNS và thiết lập ngưỡng chi phí bằng AWS Budgets. \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
-Cách tách này có ba lợi ích. Thứ nhất, chi phí: phần chạy liên tục rất rẻ, phần đắt chỉ bật khi cần.
-Thứ hai, an toàn: nút có GPU không có quyền gì trên máy chủ; nút có quyền đọc log thì không có khả năng ``suy nghĩ''
-để bị lừa. Thứ ba, khả năng thay thế: vì giao tiếp qua API chuẩn tương thích OpenAI,
-có thể đổi Kaggle bằng một dịch vụ GPU khác hoặc bằng mock server mà không sửa backend.
-
 %------------------------------------------------------------------------------
-\subsection{Luồng xử lý một lần phân loại}
-\label{sec:flow}
+\subsection{Thiết kế luồng xử lý và các mô-đun phần mềm}
 
-Hình \ref{fig:pipeline} trình bày luồng của một lần chạy \code{triage.run(force)}.
+Backend được tổ chức theo kiến trúc mô-đun hướng chức năng trên nền tảng Node.js 22 và TypeScript, đảm bảo tách biệt rõ ràng giữa thu thập dữ liệu, điều phối suy luận và giao tiếp bên ngoài:
 
-\begin{figure}[h!]
-\centering
-\begin{tikzpicture}[
-  font=\footnotesize,
-  node distance=0.45cm,
-  stp/.style={draw, rounded corners, minimum width=5.6cm, minimum height=0.7cm, align=center, fill=white},
-  dec/.style={draw, diamond, aspect=2.6, inner sep=1pt, align=center, fill=yellow!10},
-  term/.style={draw, rounded corners=8pt, minimum width=3.0cm, minimum height=0.6cm, align=center, fill=gray!10},
-  arr/.style={-{Stealth}, thick}]
-  \node[term] (start) {Bộ hẹn giờ / nút bấm};
-  \node[dec, below=of start] (inflight) {Đang có lần chạy?};
-  \node[stp, below=0.6cm of inflight] (read) {Đọc 16\,KB cuối mỗi file, lấy 25 dòng cuối};
-  \node[stp, below=of read] (san) {Làm sạch bằng 10 luật regex};
-  \node[stp, below=of san] (hash) {Ghép cửa sổ, tính SHA-256};
-  \node[dec, below=of hash] (dup) {\code{force} = false và\\băm đã có trong CSDL?};
-  \node[stp, below=0.6cm of dup] (tel) {Thu thập telemetry};
-  \node[stp, below=of tel] (llm) {Gọi LLM (timeout, retry, backoff)};
-  \node[stp, below=of llm] (zod) {Kiểm tra lược đồ Zod};
-  \node[stp, below=of zod] (save) {Lưu SQLite (kèm băm, độ trễ)};
-  \node[stp, below=of save] (pub) {Phát SSE; webhook nếu HIGH/CRITICAL};
-
-  \node[term, right=1.4cm of inflight] (wait) {Chờ và dùng chung\\kết quả đang chạy};
-  \node[term, right=1.4cm of dup] (reuse) {Trả sự cố cũ\\(không gọi GPU)};
-
-  \draw[arr] (start) -- (inflight);
-  \draw[arr] (inflight) -- node[right]{không} (read);
-  \draw[arr] (inflight) -- node[above]{có} (wait);
-  \draw[arr] (read) -- (san);
-  \draw[arr] (san) -- (hash);
-  \draw[arr] (hash) -- (dup);
-  \draw[arr] (dup) -- node[above]{có} (reuse);
-  \draw[arr] (dup) -- node[right]{không} (tel);
-  \draw[arr] (tel) -- (llm);
-  \draw[arr] (llm) -- (zod);
-  \draw[arr] (zod) -- (save);
-  \draw[arr] (save) -- (pub);
-\end{tikzpicture}
-\caption{Luồng xử lý một lần phân loại}
-\label{fig:pipeline}
-\end{figure}
-
-Hai cơ chế tiết kiệm GPU hoạt động ở hai mức khác nhau:
+\subsubsection{Mô-đun thu thập tăng dần và làm sạch log}
 \begin{itemize}
-  \item \textbf{Single-flight} xử lý trùng lặp \emph{theo thời gian}: nếu nhiều lời gọi đến cùng lúc
-  (bộ hẹn giờ và nút bấm, hoặc nhiều người bấm), chỉ một request được gửi tới GPU; các lời gọi khác chờ và nhận chung kết quả.
-  \item \textbf{Khử trùng lặp theo băm} xử lý trùng lặp \emph{theo nội dung}: nếu log không có dòng mới, cửa sổ có cùng
-  SHA-256 với một sự cố đã lưu, nên không cần gọi lại GPU. Băm được lưu trong CSDL (có chỉ mục) nên vẫn đúng sau khi khởi động lại.
+  \item \textbf{Đọc tăng dần (Incremental Tailer):} Tiến trình theo dõi \code{/var/log/auth.log} và \code{/var/log/nginx/access.log} với chu kỳ quét 1\,giây (\code{LOG_READ_INTERVAL_MS=1000}), khởi điểm từ cuối tệp (\code{LOG_START_AT=end}) và tự động đặt lại con trỏ khi tệp bị xoay vòng (log rotation) hoặc cắt ngắn.
+  \item \textbf{Bộ lọc làm sạch (Sanitizer):} Áp dụng tập biểu thức chính quy để che giấu token xác thực (\code{Bearer}, \code{Basic}), cookie phiên, mật khẩu, chuỗi JWT, khóa truy cập AWS, khóa riêng tư và địa chỉ email. Địa chỉ IP nguồn được giữ nguyên làm chỉ dấu phục vụ điều tra sự cố.
+  \item \textbf{Hàng đợi gom lô (Batch Queue):} Các dòng sau khi làm sạch được lưu vào bộ đệm vòng 300 dòng để hiển thị trực tiếp và đưa vào hàng đợi phân tích. Một lô được kích hoạt gửi đi khi đạt 40 dòng (\code{BATCH_MAX_LINES=40}) hoặc sau tối đa 10\,giây chờ (\code{BATCH_MAX_WAIT_MS=10000}), đồng thời tuân thủ khoảng cách tối thiểu 30\,giây giữa hai lần gọi LLM (\code{ANALYSIS_MIN_INTERVAL_MS=30000}) nhằm kiểm soát chi phí API. Nếu gọi LLM thất bại, lô dữ liệu được hoàn trả về hàng đợi để thử lại.
 \end{itemize}
-Bấm \textbf{Run analysis now} truyền \code{force = true}, bỏ qua bước kiểm tra băm nhưng vẫn qua single-flight.
+
+\subsubsection{Mô-đun điều phối phân tích và siêu dữ liệu}
+\begin{itemize}
+  \item \textbf{Chống trùng lặp bằng mã băm:} Cửa sổ log hợp nhất từ hai nguồn được băm bằng thuật toán SHA-256 (\code{window_hash}). Với các lượt chạy tự động, hệ thống tra cứu mã băm trong SQLite và bỏ qua bước gọi LLM nếu cửa sổ này đã có bản ghi sự cố trước đó.
+  \item \textbf{Cơ chế Single-Flight:} Duy trì một promise dùng chung trong bộ nhớ cho tác vụ đang thực thi, đảm bảo các yêu cầu phân tích đồng thời (tự động hoặc kích hoạt thủ công) nhận cùng một kết quả mà không phát sinh nhiều yêu cầu trùng lặp tới LLM.
+  \item \textbf{Thu thập siêu dữ liệu máy chủ:} Kết hợp thông số hệ điều hành (\code{node:os}: tải CPU, phần trăm RAM, thời gian hoạt động) với truy vấn AWS EC2 IMDSv2 (\code{instance-id}, \code{instance-type}, \code{availability-zone}, thời gian chờ 800\,ms) để cung cấp ngữ cảnh hạ tầng cho mô hình.
+\end{itemize}
+
+\subsubsection{Mô-đun giao tiếp LLM và kiểm định đầu ra}
+\begin{itemize}
+  \item \textbf{Giao thức gọi DeepSeek API:} Gửi yêu cầu \code{POST} tới \code{https://api.deepseek.com/chat/completions} với mô hình \code{deepseek-flash}, bật chế độ suy luận mức cao (\code{thinking: enabled}, \code{reasoning_effort: high}, giới hạn 2048 token) và chế độ xuất JSON (\code{response_format:{"type": "json_object"}}). Client tự động thử lại tối đa 2 lần với thời gian chờ tăng dần (backoff) khi gặp lỗi mạng, timeout, mã HTTP 429/5xx hoặc nội dung JSON rỗng.
+  \item \textbf{Kiểm định lược đồ chặt chẽ:} Toàn bộ phản hồi được phân tích cú pháp (loại bỏ khung Markdown nếu có) và kiểm định qua \code{TriageEvaluationSchema} (Zod 4). Hệ thống chỉ chấp nhận các nhãn phân loại hợp lệ (\code{BRUTE_FORCE}, \code{PROBE_SCAN}, \code{AUTH_FAILURE}, \code{BENIGN}), mức độ nghiêm trọng (\code{LOW}, \code{MEDIUM}, \code{HIGH}, \code{CRITICAL}), danh sách tối đa 100 IoC và tối đa 20 khuyến nghị khắc phục; mọi trường dư thừa đều bị từ chối.
+\end{itemize}
 
 %------------------------------------------------------------------------------
-\subsection{Hợp đồng dữ liệu}
-\label{sec:contract}
+\subsection{Thiết kế cơ sở dữ liệu và giao diện lập trình}
 
-Lược đồ đầu ra của LLM được định nghĩa một lần bằng Zod và dùng cho ba việc:
-(1) sinh kiểu TypeScript tĩnh, (2) sinh JSON Schema gửi cho vLLM để ràng buộc quá trình giải mã,
-(3) kiểm tra đầu ra lúc chạy. Một nguồn duy nhất tránh việc ba nơi lệch nhau.
+\subsubsection{Cơ sở dữ liệu SQLite WAL}
+Hệ thống sử dụng cơ sở dữ liệu nhúng SQLite kích hoạt chế độ Write-Ahead Logging (WAL) để cho phép đọc đồng thời từ bảng điều khiển mà không bị chặn bởi tiến trình ghi sự cố. Bảng trung tâm \code{incidents} lưu trữ toàn bộ kết quả phân tích cùng bằng chứng log đã làm sạch (Bảng~\ref{tab:db-schema}), đi kèm ba chỉ mục trên các cột \code{timestamp}, \code{severity} và \code{window_hash} để tối ưu truy vấn lọc và kiểm tra trùng lặp.
 
 \begin{table}[h!]
 \centering
-\caption{Lược đồ đánh giá do LLM trả về (\code{TriageEvaluation})}
-\label{tab:schema}
+\caption{Cấu trúc bảng \code{incidents} trong cơ sở dữ liệu SQLite}
+\label{tab:db-schema}
 \footnotesize
-\begin{tabularx}{\textwidth}{L{3.6cm} L{4.2cm} X}
+\begin{tabularx}{\textwidth}{L{3.8cm} L{2.4cm} X}
 \toprule
-\textbf{Trường} & \textbf{Kiểu} & \textbf{Ràng buộc} \\
+\textbf{Tên cột} & \textbf{Kiểu dữ liệu} & \textbf{Mô tả} \\
 \midrule
-\code{threat_category} & enum & \code{BRUTE_FORCE}, \code{PROBE_SCAN}, \code{AUTH_FAILURE}, \code{BENIGN} \\
-\code{severity} & enum & \code{LOW}, \code{MEDIUM}, \code{HIGH}, \code{CRITICAL} \\
-\code{summary} & string & 1--2000 ký tự \\
-\code{iocs} & mảng đối tượng & tối đa 100 phần tử; mỗi phần tử có đúng 3 trường \\
-\quad\code{source_ip} & string & 1--128 ký tự \\
-\quad\code{target_account} & string & 1--256 ký tự \\
-\quad\code{queried_path} & string & 1--2048 ký tự \\
-\code{recommended_mitigation} & mảng string & tối đa 20 phần tử, mỗi phần tử 1--1000 ký tự \\
+\code{id} & \code{INTEGER PK} & Khóa chính tự tăng định danh duy nhất cho mỗi sự cố. \\
+\code{timestamp} & \code{TEXT} & Thời điểm ghi nhận sự cố theo chuẩn ISO-8601. \\
+\code{window_hash} & \code{TEXT} & Mã băm SHA-256 của cửa sổ log đã làm sạch dùng để chống trùng lặp. \\
+\code{threat_category} & \code{TEXT} & Nhóm mối đe dọa được LLM phân loại. \\
+\code{severity} & \code{TEXT} & Mức độ nghiêm trọng (\code{LOW}, \code{MEDIUM}, \code{HIGH}, \code{CRITICAL}). \\
+\code{summary} & \code{TEXT} & Tóm tắt diễn biến sự cố do mô hình sinh ra. \\
+\code{iocs_json} & \code{TEXT} & Mảng JSON chứa các chỉ dấu xâm nhập (\code{source_ip}, tài khoản, đường dẫn). \\
+\code{mitigation_json} & \code{TEXT} & Mảng JSON chứa các biện pháp khắc phục được đề xuất. \\
+\code{latency_ms} & \code{INTEGER} & Độ trễ suy luận của mô hình LLM tính bằng mili-giây. \\
+\code{raw_sanitized_logs} & \code{TEXT} & Nội dung cửa sổ log đã loại bỏ dữ liệu nhạy cảm làm bằng chứng đối chiếu. \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
-Mọi đối tượng đều \code{.strict()}: trường lạ làm đánh giá bị từ chối.
-Bản ghi lưu trong CSDL bổ sung \code{id}, \code{timestamp}, \code{window_hash}, \code{latency_ms} và \code{raw_sanitized_logs}.
-
-%------------------------------------------------------------------------------
-\subsection{Thiết kế API}
-\label{sec:api}
+\subsubsection{Giao diện lập trình (API) và cơ chế bảo vệ truy cập}
+Backend xây dựng trên Hono 4 cung cấp giao diện web tĩnh và các điểm cuối REST/SSE trên cùng một nguồn gốc (same-origin) để loại bỏ nhu cầu cấu hình CORS phức tạp (Bảng~\ref{tab:api-design}). Xác thực người vận hành sử dụng mã bí mật \code{API_AUTH_TOKEN} (so sánh an toàn thời gian hằng qua SHA-256 và \code{timingSafeEqual}), cấp phát cookie phiên \code{HttpOnly; Secure; SameSite=Strict} có thời hạn 12\,giờ cho trình duyệt và kết hợp giới hạn tần suất (rate limiting) tại cả Nginx lẫn tầng ứng dụng.
 
 \begin{table}[h!]
 \centering
-\caption{Các endpoint của backend}
-\label{tab:api}
+\caption{Nhóm các điểm cuối API và luồng dữ liệu của Cloud Sentinel}
+\label{tab:api-design}
 \footnotesize
-\begin{tabularx}{\textwidth}{l L{3.6cm} X c}
+\begin{tabularx}{\textwidth}{L{4.6cm} L{1.8cm} X}
 \toprule
-\textbf{Phương thức} & \textbf{Đường dẫn} & \textbf{Mục đích} & \textbf{Xác thực} \\
+\textbf{Điểm cuối} & \textbf{Xác thực} & \textbf{Chức năng} \\
 \midrule
-GET & \code{/healthz} & Liveness: tiến trình còn sống & Không \\
-GET & \code{/readyz} & Readiness: CSDL truy vấn được (trả 503 nếu không) & Không \\
-GET & \code{/api/llm/status} & Gọi \code{/v1/models} của nút LLM; cache 15 giây & Có \\
-POST & \code{/api/session} & Đổi token lấy cookie phiên; giới hạn 10 lần/phút & Không \\
-DELETE & \code{/api/session} & Xoá cookie phiên & Không \\
-GET & \code{/api/dashboard} & Telemetry, 25 sự cố gần nhất, danh sách IoC phẳng & Có \\
-GET & \code{/api/incidents} & Lọc theo \code{severity}, tìm theo \code{search}, \code{limit} $\leq$ 200 & Có \\
-POST & \code{/api/triage/trigger} & Buộc phân tích ngay; giới hạn 6 lần/phút & Có \\
-GET & \code{/api/stream} & SSE: \code{connected}, \code{new_incident}, \code{heartbeat} mỗi 15 giây & Có \\
+\code{GET /}, \code{/healthz}, \code{/readyz}, \code{/api} & Công khai & Phục vụ giao diện dashboard tĩnh, kiểm tra trạng thái sống và sẵn sàng của CSDL và LLM. \\
+\code{POST / DELETE /api/session} & Công khai & Đăng nhập bằng mã vận hành để thiết lập hoặc hủy cookie phiên (giới hạn 10 lượt/phút). \\
+\code{GET /api/dashboard}, \code{/api/incidents} & Bắt buộc & Trả về siêu dữ liệu máy chủ, danh sách sự cố và dữ liệu điều tra IoC có hỗ trợ lọc/tìm kiếm. \\
+\code{GET /api/llm/status} & Bắt buộc & Kiểm tra khả năng kết nối tới DeepSeek API, tên mô hình, trạng thái suy luận và độ trễ (cache 15\,giây). \\
+\code{POST /api/triage/trigger} & Bắt buộc & Kích hoạt phân tích thủ công ngay lập tức (bỏ qua kiểm tra trùng lặp, giới hạn 6 lượt/phút). \\
+\code{GET /api/logs/status}, \code{/api/logs/recent} & Bắt buộc & Truy vấn trạng thái bộ đọc log, kích thước hàng đợi và các dòng log đã làm sạch gần nhất. \\
+\code{GET /api/stream}, \code{/api/logs/stream} & Bắt buộc & Kênh SSE đẩy sự kiện sự cố mới, dòng log trực tiếp và tín hiệu giữ kết nối mỗi 15\,giây. \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
-Xác thực chấp nhận hai hình thức: header \code{Authorization: Bearer <token>} cho script và công cụ dòng lệnh,
-và cookie \code{sentinel_session} cho trình duyệt. Cookie là bắt buộc với SSE vì \code{EventSource} của trình duyệt
-không gửi được header tuỳ ý. Health và readiness không cần xác thực để bộ cân bằng tải hoặc
-bộ điều phối container có thể kiểm tra.
+\subsection{Thiết kế giao diện người dùng (Dashboard)}
 
-%------------------------------------------------------------------------------
-\subsection{Thiết kế nút suy luận}
-\label{sec:node-design}
+Giao diện quản trị của Cloud Sentinel được xây dựng dưới dạng ứng dụng web tĩnh một trang (HTML, CSS, JavaScript thuần) phục vụ cùng nguồn gốc (same-origin) từ backend, sử dụng tông màu sáng và bố cục cuộn dọc đáp ứng đa thiết bị (tự động thu gọn thành một cột trên màn hình di động). Luồng xác thực được thiết kế tối giản cho mô hình một người vận hành: màn hình đăng nhập chỉ yêu cầu nhập mã \code{API_AUTH_TOKEN} để khởi tạo cookie phiên \code{HttpOnly; Secure; SameSite=Strict} (tách biệt hoàn toàn với khóa API của DeepSeek) và hỗ trợ đăng xuất hủy phiên tức thời.
 
-Bảng \ref{tab:vllm} liệt kê cấu hình vLLM trên Kaggle và lý do.
+\begin{figure}[h!]
+  \centering
+  \includegraphics[width=0.92\textwidth]{report-cloud/images/02-dashboard.png}
+  \caption{Giao diện bảng điều khiển giám sát thời gian thực của Cloud Sentinel}
+  \label{fig:dashboard-ui}
+\end{figure}
 
-\begin{table}[h!]
-\centering
-\caption{Cấu hình vLLM trên GPU T4}
-\label{tab:vllm}
-\footnotesize
-\begin{tabularx}{\textwidth}{L{5.0cm} X}
-\toprule
-\textbf{Tham số} & \textbf{Lý do} \\
-\midrule
-\code{drawais/Qwen3.5-9B-AWQ-INT4} & Bản lượng tử hoá 4-bit cộng đồng; bản chính thức \code{Qwen/Qwen3.5-9B-Instruct-AWQ} không tồn tại. Dự phòng: \code{Qwen/Qwen3-8B-AWQ}. \\
-\code{--dtype float16} & T4 (Turing) không hỗ trợ BF16. \\
-\code{--quantization compressed-tensors} & Định dạng W4A16 của checkpoint. \\
-\code{--max-model-len 4096} & Đủ cho system prompt + 50 dòng log + đầu ra 512 token; giới hạn bộ nhớ KV cache. \\
-\code{--max-num-seqs 4} & Backend chỉ gửi một request mỗi lần; giá trị nhỏ dành bộ nhớ cho KV cache. \\
-\code{--gpu-memory-utilization 0.85} & Chừa bộ nhớ cho CUDA context và phân mảnh. \\
-\code{--enable-prefix-caching} & System prompt tĩnh được dùng lại giữa các request. \\
-\code{--enforce-eager} & Tắt CUDA graph để giảm bộ nhớ và tránh lỗi biên dịch trên T4. \\
-\code{--host 127.0.0.1}, \code{--api-key} & Chỉ tunnel tới được vLLM; mọi request phải có khoá. \\
-\code{CUDA_VISIBLE_DEVICES=0} & Phiên có 2 GPU T4; mô hình 4-bit vừa một GPU. \\
-\code{start_new_session=True} & Tách vLLM và cloudflared khỏi nhóm tiến trình của notebook; dừng ô theo dõi không giết server. \\
-\bottomrule
-\end{tabularx}
-\end{table}
-
-\paragraph{Ước lượng bộ nhớ GPU.}
-Trọng số 4-bit của mô hình 9 tỉ tham số chiếm khoảng $9 \times 10^9 \times 0{,}5\,\text{byte} \approx 4{,}5\,\text{GB}$,
-cộng thêm các lớp không lượng tử hoá (embedding, đầu ra) và hệ số tỉ lệ, tổng cỡ 6--7\,GB.
-Với \code{--gpu-memory-utilization 0.85}, vLLM được dùng khoảng $0{,}85 \times 15\,\text{GB} \approx 12{,}7\,\text{GB}$
-(T4 báo khoảng 15\,GB khả dụng); phần còn lại sau trọng số dành cho KV cache.
-
-%------------------------------------------------------------------------------
-\subsection{Thiết kế triển khai trên OCI (chưa hiện thực)}
-\label{sec:oci-design}
-
-Theo thiết kế, backend sẽ chạy trên một máy ảo OCI \code{VM.Standard.A1.Flex} (Ampere ARM64, Ubuntu 24.04)
-với các bước:
-\begin{enumerate}
-  \item Tạo người dùng hệ thống \code{sentinel-agent} không có shell đăng nhập, thuộc nhóm \code{adm} để đọc \code{/var/log/auth.log}.
-  \item Đặt mã tại \code{/opt/cloud-sentinel}. Trong \code{.env.production}, trỏ hai biến đường dẫn log tới
-  \code{/var/log/auth.log} và \code{/var/log/nginx/access.log}, đồng thời bật \code{IMDS_ENABLED=true}.
-  \item Chạy bằng \code{npm run start:prod} dưới một dịch vụ systemd; Security List chỉ mở cổng 8501 cho dải IP của người vận hành
-  hoặc đặt sau reverse proxy có TLS.
-\end{enumerate}
-Vì backend chỉ phụ thuộc Node.js và một module native (\code{better-sqlite3}, có bản dựng sẵn cho ARM64),
-bước chuyển không cần sửa mã. Phần này chưa được thực hiện trong khuôn khổ bài tập lớn (xem mục \ref{sec:limits}).
+Toàn bộ chức năng giám sát và điều khiển được tổ chức thành năm khu vực trực quan trên một màn hình duy nhất (Hình~\ref{fig:dashboard-ui}):
+\begin{itemize}
+  \item \textbf{Thanh tiêu đề và tác vụ nhanh:} Hiển thị trạng thái kết nối trực tiếp của tác nhân và dịch vụ AI (\code{Agent live}, \code{AI analysis online}), nút làm mới dữ liệu (\code{Refresh}), nút đăng xuất (\code{Sign out}) và nút kích hoạt phân tích thủ công ngay lập tức (\code{Run analysis now}).
+  \item \textbf{Cụm ba thẻ trạng thái vận hành:}
+  \begin{itemize}
+    \item \emph{Log source:} Xác nhận nguồn dữ liệu đang đọc trực tiếp từ nhật ký máy chủ thật (\code{HOST LOGS}) thay vì bộ sinh log giả lập.
+    \item \emph{Log ingestion:} Hiển thị trạng thái theo dõi (\code{WATCHING}), thời điểm đọc gần nhất, số dòng chờ trong hàng đợi, kích thước lô hiện tại, thời gian đếm ngược tới lần kiểm tra kế tiếp, tổng số dòng đã đọc và đường dẫn các tệp log đang giám sát.
+    \item \emph{AI analysis:} Cho biết trạng thái sẵn sàng của dịch vụ từ xa (\code{ONLINE}), độ trễ phản hồi, trạng thái cấu hình khóa API và nhãn chế độ suy luận (\code{Reasoning: On (high)}) mà không hiển thị chuỗi lập luận thô.
+  \end{itemize}
+  \item \textbf{Hàng chỉ số tài nguyên và siêu dữ liệu đám mây:} Trình bày tải CPU trung bình 1 phút, tỷ lệ RAM sử dụng, thời gian hoạt động của máy chủ, môi trường vận hành (\code{production}) cùng thông tin hạ tầng thu thập từ AWS IMDSv2 (loại máy \code{t3.micro}, mã định danh instance và vùng sẵn sàng \code{ap-southeast-1a}).
+  \item \textbf{Khu vực giám sát thời gian thực (chia hai cột):}
+  \begin{itemize}
+    \item \emph{Live log stream:} Bảng điều khiển hiển thị trực tiếp các dòng log đã làm sạch qua kênh SSE (\code{/api/logs/stream}), tích hợp bộ lọc nguồn (\code{All sources}, \code{auth}, \code{access}), bộ đếm dòng và các nút điều khiển \code{Auto-scroll}, \code{Pause display}, \code{Clear}.
+    \item \emph{Incident timeline:} Danh sách tối đa 25 sự cố mới nhất cập nhật tức thời qua SSE (\code{/api/stream}), hiển thị nhãn mức độ nghiêm trọng, nhóm mối đe dọa, mã sự cố, thời gian, độ trễ suy luận, đoạn tóm tắt, các chỉ dấu xâm nhập (IoC), khuyến nghị khắc phục và mục mở rộng xem lại nội dung log đã làm sạch.
+  \end{itemize}
+  \item \textbf{Bảng điều tra chỉ dấu xâm nhập (Forensics):} Tổng hợp phẳng toàn bộ các IoC trích xuất từ các sự cố (thời gian, mức độ, phân loại, địa chỉ IP nguồn, tài khoản đích, đường dẫn truy vấn và mã sự cố liên kết), đi kèm ô tìm kiếm từ khóa và bộ lọc theo mức độ nghiêm trọng để truy vết nhanh nguồn tấn công.
+\end{itemize}
