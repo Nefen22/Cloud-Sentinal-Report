@@ -1,49 +1,122 @@
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-\section{Kết luận và hướng phát triển}
-\label{sec:conclusion}
+\section{Kiểm thử và đánh giá}
+\label{sec:eval}
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
 %------------------------------------------------------------------------------
-\subsection{Kết quả đạt được}
+\subsection{Môi trường và phương pháp kiểm thử}
 
-Đề tài đã thiết kế, hiện thực và triển khai hoàn chỉnh hệ thống \textbf{Cloud Sentinel} --- trợ lý phân loại sự cố bảo mật tự động từ nhật ký hệ thống, đáp ứng đầy đủ bốn mục tiêu đặt ra ban đầu:
-
-\begin{enumerate}
-  \item \textbf{Kiến trúc đám mây tách rời và triển khai thực tế bằng IaC:} Toàn bộ hạ tầng trên AWS (\code{ap-southeast-1}) được tự động hóa bằng Terraform trong giới hạn gói Free Tier. Hệ thống kết hợp mạng phân phối biên Amazon CloudFront (chấm dứt TLS và phân phối giao diện HTTPS) với máy chủ EC2 \code{t3.micro} được cô lập hoàn toàn khỏi truy cập trực tiếp từ Internet, quản trị không mở cổng SSH qua AWS SSM Session Manager và quản lý tập trung khóa bí mật qua SSM Parameter Store.
-  \item \textbf{Đường ống thu thập log an toàn và tối ưu tài nguyên:} Tác nhân giám sát vận hành ở chế độ chỉ đọc dưới tài khoản không đặc quyền, tuyệt đối không sử dụng các API thực thi lệnh hệ điều hành. Dữ liệu log được ẩn danh hóa thông tin nhạy cảm ngay tại máy chủ, gom lô thích ứng theo ngưỡng dòng hoặc thời gian chờ, đồng thời áp dụng mã băm SHA-256 và cơ chế \emph{single-flight} để loại bỏ các lượt gọi LLM trùng lặp.
-  \item \textbf{Suy luận phân loại có cấu trúc với DeepSeek API:} Chuyển đổi thành công nút suy luận sang dịch vụ DeepSeek API (\code{deepseek-flash}) với chế độ suy luận mức cao (\code{thinking: enabled}, \code{effort: high}) và định dạng đầu ra \code{json_object}, kết hợp lớp kiểm định lược đồ Zod 4 nghiêm ngặt. Thực nghiệm cho thấy mô hình có khả năng liên kết chéo dữ liệu giữa log xác thực SSH và log truy cập web để trích xuất chỉ dấu xâm nhập (IoC) chính xác, giữ nguyên khả năng chuyển đổi linh hoạt sang mô hình giả lập cục bộ hoặc nút GPU tự vận hành.
-  \item \textbf{Giám sát thời gian thực và kiểm chứng toàn diện:} Hoàn thiện bảng điều khiển web cập nhật luồng log và sự cố tức thời qua Server-Sent Events (SSE), tích hợp cảnh báo webhook cho sự cố nghiêm trọng, cùng bộ 108 kịch bản kiểm thử tự động (Vitest), 12 bước kiểm thử toàn trình cục bộ và 7 hạng mục kiểm tra triển khai thực tế trên CloudFront đều đạt kết quả tốt.
-\end{enumerate}
-
-%------------------------------------------------------------------------------
-\subsection{Hạn chế của hệ thống}
-
-Bên cạnh những kết quả đạt được, hệ thống vẫn còn một số hạn chế về quy mô và tự động hóa vận hành:
+Quá trình kiểm thử hệ thống được thực hiện trên hai môi trường nhằm đánh giá cả tính đúng đắn của logic phần mềm lẫn khả năng vận hành thực tế trên đám mây:
 \begin{itemize}
-  \item \textbf{Mô hình giám sát đơn nút:} Hệ thống hiện chỉ thu thập và lưu trữ sự cố cục bộ cho một máy chủ duy nhất bằng SQLite và khóa đồng bộ trong bộ nhớ, chưa hỗ trợ giám sát tập trung nhiều máy chủ vệ tinh hoặc chạy đa bản sao backend.
-  \item \textbf{Chưa tự động hóa hoàn toàn tác vụ bảo trì:} Kịch bản sao lưu cơ sở dữ liệu lên Amazon S3 (\code{backup.sh}) và hàm dọn dẹp bản ghi quá hạn (\code{RETENTION_DAYS}) đã được xây dựng nhưng chưa lập lịch thực thi định kỳ; quy trình diễn tập khôi phục dữ liệu và xác nhận nhận email cảnh báo qua Amazon SNS chưa được kiểm chứng đầy đủ.
-  \item \textbf{Phòng vệ lớp biên và phân quyền truy cập:} Điểm cuối CloudFront công khai hiện dựa vào mã xác thực vận hành duy nhất và giới hạn tần suất, chưa tích hợp tường lửa ứng dụng web (AWS WAF), danh sách cho phép IP hay phân quyền nhiều vai trò người dùng.
-  \item \textbf{Khả năng truy vết lập luận và kiểm thử giao diện:} Chuỗi suy luận trung gian (\code{reasoning_content}) từ DeepSeek chưa được lưu trữ để người vận hành đối chiếu; giao diện mới chỉ hỗ trợ lọc trên 25 sự cố gần nhất và chưa có bộ kiểm thử tự động hóa thao tác trình duyệt cũng như kiểm thử chịu tải.
+  \item \textbf{Môi trường phát triển cục bộ:} Hệ điều hành Windows 11, Node.js 22.19.0, trình chạy kiểm thử Vitest 5.0.5, sử dụng cơ sở dữ liệu SQLite tạm thời và mô hình LLM giả lập (\code{mock-llm.mjs}) để kiểm thử độc lập các mô-đun mà không phụ thuộc dịch vụ bên ngoài.
+  \item \textbf{Môi trường triển khai thực tế (AWS):} Hạ tầng vận hành tại vùng \code{ap-southeast-1} (Singapore) qua điểm truy cập công khai CloudFront (\code{https://d2faf7yat8datw.cloudfront.net}), kết nối trực tiếp tới DeepSeek API (\code{deepseek-flash}) và đọc nhật ký thật từ máy ảo EC2.
 \end{itemize}
 
-%------------------------------------------------------------------------------
-\subsection{Hướng phát triển}
+Phương pháp đánh giá chia làm bốn nhóm: (1) kiểm thử tĩnh và kiểm thử đơn vị/tích hợp tự động; (2) kiểm thử luồng toàn trình (end-to-end) cục bộ; (3) kiểm tra triển khai công khai và rà soát an toàn trên AWS; (4) đánh giá định lượng và định tính khả năng suy luận của DeepSeek API.
 
-Để nâng cao tính sẵn sàng, khả năng mở rộng và độ tin cậy trong môi trường vận hành thực tế, đề tài có thể được phát triển theo bốn hướng chính (Bảng~\ref{tab:future-work}):
+%------------------------------------------------------------------------------
+\subsection{Kiểm thử đơn vị, tích hợp và toàn trình cục bộ}
+
+\subsubsection{Kiểm tra tĩnh và bộ kiểm thử tự động Vitest}
+Trước khi đóng gói, mã nguồn được kiểm tra kiểu tĩnh bằng trình biên dịch TypeScript (\code{tsc}), kiểm tra cú pháp tệp giao diện (\code{node --check}) và rà soát lỗ hổng thư viện phụ thuộc (\code{npm audit --omit=dev}), ghi nhận \textbf{0 lỗ hổng bảo mật}.
+
+Bộ kiểm thử tự động gồm 11 tệp với tổng cộng \textbf{108 kịch bản kiểm thử} thực thi trong khoảng 0,97\,giây (968\,ms), đạt tỷ lệ thành công \textbf{108/108 (100\%)} (Bảng~\ref{tab:unit-tests}). Kết quả xác nhận các cơ chế cốt lõi hoạt động chính xác: bộ đọc log chịu được dòng cắt cụt và xoay vòng tệp (log rotation); bộ làm sạch loại bỏ thành công token, cookie, khóa AWS và email; cơ chế \emph{single-flight} và mã băm SHA-256 ngăn chặn gọi trùng lặp LLM; lược đồ Zod từ chối nghiêm ngặt các phản hồi sai định dạng hoặc dư trường.
 
 \begin{table}[h!]
 \centering
-\caption{Định hướng phát triển và mở rộng hệ thống Cloud Sentinel}
-\label{tab:future-work}
+\caption{Tổng hợp kết quả bộ kiểm thử đơn vị và tích hợp với Vitest}
+\label{tab:unit-tests}
 \footnotesize
-\begin{tabularx}{\textwidth}{L{4.2cm} X}
+\begin{tabularx}{\textwidth}{L{3.5cm} R{1.6cm} R{1.8cm} X}
 \toprule
-\textbf{Hướng phát triển} & \textbf{Giải pháp kỹ thuật đề xuất} \\
+\textbf{Tệp kiểm thử} & \textbf{Số ca} & \textbf{Thời gian} & \textbf{Phạm vi kiểm chứng} \\
 \midrule
-Hoàn thiện tự động hóa vận hành và bảo vệ biên & Lập lịch chạy tự động tác vụ sao lưu SQLite lên S3 bằng \code{systemd} timer kèm diễn tập khôi phục; kích hoạt lịch dọn dẹp dữ liệu cũ; bổ sung AWS WAF (Managed Rules, giới hạn theo vùng/IP) trước CloudFront và tích hợp xác thực OAuth2/OIDC. \\
-Mở rộng sang kiến trúc đa nút (Multi-host) & Tách bộ đọc và làm sạch log thành agent nhẹ cài đặt trên nhiều máy chủ, gửi sự kiện log về trung tâm qua hàng đợi tin nhắn (Amazon SQS hoặc Kinesis Data Streams) và chuyển kho lưu trữ sang cơ sở dữ liệu quản lý (Amazon RDS PostgreSQL) để hỗ trợ cân bằng tải đa bản sao. \\
-Nâng cao năng lực phân tích AI và phản ứng có kiểm soát & Lưu trữ tùy chọn trường \code{reasoning_content} để tăng tính giải thích cho chuyên viên bảo mật; xây dựng bộ dữ liệu log chuẩn để đánh giá định lượng độ chính xác phân loại; bổ sung quy trình phản ứng bán tự động có con người phê duyệt (Human-in-the-loop) cho phép chặn IP trực tiếp trên AWS WAF hoặc Security Group. \\
-Hoàn thiện giao diện và kiểm thử hiệu năng & Kết nối bảng sự cố trên giao diện với phân trang phía máy chủ (\code{GET /api/incidents}) để tra cứu toàn bộ lịch sử; bổ sung kiểm thử tự động đầu-cuối trên trình duyệt và kiểm thử chịu tải với lưu lượng log mật độ cao. \\
+\code{api.test.ts} & 24/24 & 351\,ms & Định tuyến HTTP, xác thực phiên, rate limit, luồng SSE, tệp tĩnh. \\
+\code{collector.test.ts} & 20/20 & 107\,ms & Đọc cuối tệp, xoay vòng log, làm sạch dữ liệu nhạy cảm, mã băm. \\
+\code{llmClient.test.ts} & 12/12 & 41\,ms & JSON mode của DeepSeek, cờ suy luận, cơ chế retry và cache trạng thái. \\
+\code{config.test.ts} & 11/11 & 13\,ms & Giá trị mặc định Zod, quy tắc độ dài token ở môi trường production. \\
+\code{schema.test.ts} & 8/8 & 12\,ms & Ràng buộc lược đồ đầu ra LLM và danh sách giá trị liệt kê. \\
+\code{logStream.test.ts} & 7/7 & 75\,ms & Đọc tăng dần, bộ đệm vòng, gom lô và hoàn trả hàng đợi khi lỗi. \\
+\code{schema.db.test.ts} & 6/6 & 111\,ms & Thao tác lưu trữ, truy vấn lọc và dọn dẹp dữ liệu SQLite WAL. \\
+\code{triage.test.ts} & 6/6 & 108\,ms & Cơ chế single-flight, chống trùng lặp và giãn cách phân tích. \\
+\code{telemetry.test.ts} & 5/5 & 45\,ms & Truy vấn AWS IMDSv2, OCI IMDSv2 và giá trị dự phòng cục bộ. \\
+\code{webhook.test.ts} & 5/5 & 24\,ms & Định dạng gói tin cảnh báo Discord/Slack cho mức \code{HIGH}/\code{CRITICAL}. \\
+\code{logNodeClient.test.ts} & 4/4 & 41\,ms & Giao tiếp kiểm soát trạng thái và kịch bản với nút sinh log. \\
+\midrule
+\textbf{Tổng cộng} & \textbf{108/108} & \textbf{928\,ms} & \textbf{Toàn bộ 11 tệp đều đạt, không có ca kiểm thử lỗi} \\
 \bottomrule
 \end{tabularx}
 \end{table}
+
+\subsubsection{Kiểm thử cục bộ}
+Bản dựng hoàn chỉnh (\code{dist/index.js}) được khởi chạy ở chế độ đọc log máy chủ kết hợp với mock LLM trên cổng cục bộ và nạp sẵn dữ liệu tấn công vét cạn SSH cùng truy vấn dò quét \code{sqlmap} từ địa chỉ \code{198.51.100.44}. Toàn bộ \textbf{12/12 bước kiểm tra} đều đạt yêu cầu:
+\begin{itemize}
+  \item Các điểm cuối \code{/healthz} và \code{/readyz} phản hồi mã \code{200}; truy cập \code{/api/dashboard} khi chưa đăng nhập hoặc dùng sai token đều bị chặn với mã \code{401}.
+  \item Đăng nhập hợp lệ cấp cookie phiên thành công; luồng SSE tại \code{/api/stream} gửi ngay sự kiện \code{connected} (81\,byte).
+  \item Kích hoạt phân tích thủ công (\code{POST /api/triage/trigger}) hoàn tất trong 848\,ms (trong đó thời gian gọi mock model là 17\,ms), ghi nhận sự cố phân loại \code{BRUTE_FORCE} mức \code{HIGH} kèm IoC vào SQLite.
+  \item Gửi liên tiếp 12 yêu cầu đăng nhập sai kích hoạt cơ chế giới hạn tần suất: 7 yêu cầu đầu nhận mã \code{401} và 5 yêu cầu tiếp theo bị chặn với mã \code{429}.
+\end{itemize}
+
+%------------------------------------------------------------------------------
+\subsection{Đánh giá triển khai thực tế và bảo mật trên AWS}
+
+Hệ thống sau khi triển khai bằng Terraform lên AWS được đánh giá thông qua điểm cuối công khai CloudFront và kiểm tra kết nối mạng trực tiếp tới địa chỉ Elastic IP của máy chủ gốc (\code{47.130.253.208}). Toàn bộ \textbf{7/7 hạng mục kiểm tra} hạ tầng đều đạt (Bảng~\ref{tab:aws-eval}).
+
+\begin{table}[h!]
+\centering
+\caption{Kết quả kiểm tra triển khai công khai trên hạ tầng AWS}
+\label{tab:aws-eval}
+\footnotesize
+\begin{tabularx}{\textwidth}{L{4.3cm} L{3.2cm} X}
+\toprule
+\textbf{Hạng mục kiểm tra} & \textbf{Kỳ vọng} & \textbf{Kết quả ghi nhận} \\
+\midrule
+\code{GET /healthz} qua CloudFront & HTTP 200, \code{ok} & HTTP 200, \code{status=ok}, \code{service=cloud-sentinel}. \\
+\code{GET /} (Giao diện web) & HTTP 200, HTML & HTTP 200, tải đủ 11.788\,byte tài nguyên giao diện. \\
+\code{POST /api/session} & HTTP 200, đặt cookie & Đăng nhập thành công với cookie \code{HttpOnly; Secure}. \\
+\code{GET /api/dashboard} & HTTP 200, dữ liệu JSON & HTTP 200, trả về 25 bản ghi sự cố gần nhất và telemetry. \\
+\code{GET /api/llm/status} & Kết nối DeepSeek & \code{reachable=true}, mô hình \code{deepseek-flash}, độ trễ 97\,ms. \\
+\code{GET /api/logs/status} & Đọc log máy chủ thật & \code{mode=host}, đang theo dõi, đã đọc 2.900 dòng log. \\
+Quét cổng trên Elastic IP & Đóng cổng 80, 443, 8501 & Cả ba cổng đều đóng; mọi truy cập trực tiếp bị từ chối. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Về mặt an toàn vận hành, rà soát tĩnh toàn bộ mã nguồn \code{src/*.ts} xác nhận không tồn tại bất kỳ lời gọi thực thi tiến trình hệ thống nào (\code{child_process}, \code{execSync}, \code{spawn}, \code{eval}). Ở tầng mạng, việc đóng hoàn toàn các cổng trên Elastic IP và chỉ mở cổng 80 nội bộ cho dải IP định danh của CloudFront đảm bảo lớp biên CDN là điểm vào công khai duy nhất, kết hợp với giới hạn tần suất hai lớp (Nginx 10\,yêu cầu/phút và bộ đếm trong ứng dụng).
+
+%------------------------------------------------------------------------------
+\subsection{Đánh giá hiệu năng và chất lượng suy luận của DeepSeek API}
+
+Để kiểm chứng khả năng tích hợp thực tế với DeepSeek API (\code{https://api.deepseek.com/chat/completions}), hệ thống được thử nghiệm trực tiếp trên máy chủ EC2 bằng cách chèn một kịch bản tấn công đa giai đoạn vào nhật ký thật: ba lần đăng nhập SSH thất bại cho tài khoản \code{reason.test} từ địa chỉ \code{198.51.100.23}, nối tiếp bởi một truy vấn tiêm nhiễm SQL (\code{sqlmap} tới đường dẫn \code{/search?q=1' OR '1'='1}) từ cùng địa chỉ IP này.
+
+Thử nghiệm được thực hiện dưới hai cấu hình suy luận của mô hình \code{deepseek-flash} để đối chiếu đánh đổi giữa độ trễ và chất lượng phân tích (Bảng~\ref{tab:deepseek-eval}).
+
+\begin{table}[h!]
+\centering
+\caption{So sánh hiệu năng và chất lượng phân tích giữa hai chế độ suy luận của DeepSeek API}
+\label{tab:deepseek-eval}
+\footnotesize
+\begin{tabularx}{\textwidth}{L{3.8cm} R{2.1cm} R{2.1cm} X}
+\toprule
+\textbf{Cấu hình suy luận} & \textbf{Token suy luận} & \textbf{Độ trễ} & \textbf{Chất lượng phân tích ghi nhận} \\
+\midrule
+Tắt suy luận (\code{thinking: disabled}) & 0 & 1,35\,s & JSON hợp lệ; chỉ nhận diện được các lần đăng nhập SSH thất bại, bỏ sót mối liên hệ với truy vấn \code{sqlmap}. \\
+Bật suy luận mức cao (\code{effort: high}) & 34 & 6,07\,s & JSON hợp lệ; liên kết chéo được cả hai tệp log theo IP nguồn \code{198.51.100.23}, tóm tắt đầy đủ cả vét cạn SSH lẫn dò quét SQLi và trích xuất đủ IoC. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Kết quả cho thấy việc bật chế độ suy luận (\code{thinking: enabled}, \code{effort: high}) không làm phá vỡ định dạng đầu ra \code{json\_object} của \code{deepseek-flash}, đồng thời nâng cao rõ rệt khả năng tổng hợp ngữ cảnh từ nhiều nguồn log khác nhau. Mức tăng độ trễ từ 1,35\,giây lên 6,07\,giây (6.065\,ms) hoàn toàn nằm trong ngưỡng an toàn so với chu kỳ giãn cách phân tích tối thiểu 30\,giây (\code{ANALYSIS\_MIN\_INTERVAL\_MS=30000}), không gây nghẽn hàng đợi xử lý.
+
+%------------------------------------------------------------------------------
+\subsection{Nhận xét và hạn chế còn tồn tại}
+
+Qua quá trình kiểm thử và vận hành thực tế, hệ thống đáp ứng đầy đủ các mục tiêu đề ra: kiến trúc tách rời hoạt động ổn định trên gói AWS Free Tier, luồng xử lý log đảm bảo tính chỉ đọc và ẩn danh thông tin nhạy cảm, cơ chế kiểm định lược đồ Zod loại bỏ rủi ro sai lệch cấu trúc từ LLM.
+
+Bên cạnh các kết quả đạt được, đánh giá cũng chỉ ra một số hạn chế cần lưu ý trong phạm vi hiện tại:
+\begin{itemize}
+  \item \textbf{Phạm vi kiểm thử tự động:} Giao diện người dùng mới được kiểm tra ở mức tải tài nguyên và phản hồi HTTP, chưa có bộ kiểm thử tự động hóa thao tác trình duyệt (như Playwright) và chưa thực hiện kiểm thử chịu tải (load testing) với lưu lượng log lớn.
+  \item \textbf{Bảo vệ lớp biên công khai:} Bảng điều khiển công khai trên CloudFront hiện được bảo vệ bằng mã xác thực vận hành và giới hạn tần suất, chưa tích hợp tường lửa ứng dụng web (AWS WAF) hay danh sách cho phép theo địa chỉ IP.
+  \item \textbf{Tự động hóa vận hành và diễn tập khôi phục:} Kịch bản sao lưu cơ sở dữ liệu lên S3 (\code{backup.sh}) và hàm dọn dẹp dữ liệu cũ (\code{RETENTION_DAYS}) đã được xây dựng nhưng chưa lập lịch chạy tự động định kỳ; việc diễn tập khôi phục dữ liệu từ bản sao lưu và xác nhận nhận email cảnh báo qua Amazon SNS chưa được thực hiện đầy đủ.
+  \item \textbf{Hiển thị chuỗi lập luận:} Hệ thống hiện chỉ lưu kết quả JSON cuối cùng và loại bỏ trường \code{reasoning_content} của DeepSeek nên người vận hành chưa thể xem lại quá trình suy luận chi tiết của mô hình trên giao diện.
+\end{itemize}

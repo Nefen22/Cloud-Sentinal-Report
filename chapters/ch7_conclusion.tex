@@ -6,69 +6,44 @@
 %------------------------------------------------------------------------------
 \subsection{Kết quả đạt được}
 
-Bài tập lớn đã xây dựng Cloud Sentinel, một hệ thống phân loại log bảo mật tách làm hai nút:
-nút thu thập nhẹ chạy liên tục trên máy chủ và nút suy luận GPU thuê theo phiên trên Kaggle.
-Đối chiếu với các mục tiêu ở chương \ref{sec:intro}:
+Đề tài đã thiết kế, hiện thực và triển khai hoàn chỉnh hệ thống \textbf{Cloud Sentinel} --- trợ lý phân loại sự cố bảo mật tự động từ nhật ký hệ thống, đáp ứng đầy đủ bốn mục tiêu đặt ra ban đầu:
 
-\begin{table}[h!]
-\centering
-\caption{Mức độ hoàn thành mục tiêu}
-\label{tab:goals}
-\footnotesize
-\begin{tabularx}{\textwidth}{c X L{2.2cm}}
-\toprule
-\textbf{Mục tiêu} & \textbf{Kết quả} & \textbf{Trạng thái} \\
-\midrule
-M1 & Đọc phần cuối hai file log, chỉ đọc, chi phí cố định 16\,KB mỗi file. & Hoàn thành \\
-M2 & 10 luật làm sạch + luật khối khoá riêng; kiểm thử với 7 loại bí mật trong log thật. & Hoàn thành \\
-M3 & Client tương thích OpenAI; notebook vLLM trên T4 với Qwen3.5-9B AWQ qua Cloudflare Tunnel. & Hoàn thành (chưa có số đo thật) \\
-M4 & Lược đồ Zod chặt, JSON Schema cho vLLM; không có đường thực thi lệnh. & Hoàn thành \\
-M5 & SQLite WAL, SSE, webhook Discord/Slack. & Hoàn thành \\
-M6 & Cấu hình hoàn toàn qua biến môi trường, kiểm tra lúc khởi động; IMDSv2 có dự phòng. & Hoàn thành ở mức mã; chưa triển khai thật lên OCI \\
-M7 & Khử trùng lặp theo SHA-256 lưu trong CSDL; single-flight (5 lời gọi đồng thời $\rightarrow$ 1 lượt LLM). & Hoàn thành \\
-\bottomrule
-\end{tabularx}
-\end{table}
+\begin{enumerate}
+  \item \textbf{Kiến trúc đám mây tách rời và triển khai thực tế bằng IaC:} Toàn bộ hạ tầng trên AWS (\code{ap-southeast-1}) được tự động hóa bằng Terraform trong giới hạn gói Free Tier. Hệ thống kết hợp mạng phân phối biên Amazon CloudFront (chấm dứt TLS và phân phối giao diện HTTPS) với máy chủ EC2 \code{t3.micro} được cô lập hoàn toàn khỏi truy cập trực tiếp từ Internet, quản trị không mở cổng SSH qua AWS SSM Session Manager và quản lý tập trung khóa bí mật qua SSM Parameter Store.
+  \item \textbf{Đường ống thu thập log an toàn và tối ưu tài nguyên:} Tác nhân giám sát vận hành ở chế độ chỉ đọc dưới tài khoản không đặc quyền, tuyệt đối không sử dụng các API thực thi lệnh hệ điều hành. Dữ liệu log được ẩn danh hóa thông tin nhạy cảm ngay tại máy chủ, gom lô thích ứng theo ngưỡng dòng hoặc thời gian chờ, đồng thời áp dụng mã băm SHA-256 và cơ chế \emph{single-flight} để loại bỏ các lượt gọi LLM trùng lặp.
+  \item \textbf{Suy luận phân loại có cấu trúc với DeepSeek API:} Chuyển đổi thành công nút suy luận sang dịch vụ DeepSeek API (\code{deepseek-flash}) với chế độ suy luận mức cao (\code{thinking: enabled}, \code{effort: high}) và định dạng đầu ra \code{json_object}, kết hợp lớp kiểm định lược đồ Zod 4 nghiêm ngặt. Thực nghiệm cho thấy mô hình có khả năng liên kết chéo dữ liệu giữa log xác thực SSH và log truy cập web để trích xuất chỉ dấu xâm nhập (IoC) chính xác, giữ nguyên khả năng chuyển đổi linh hoạt sang mô hình giả lập cục bộ hoặc nút GPU tự vận hành.
+  \item \textbf{Giám sát thời gian thực và kiểm chứng toàn diện:} Hoàn thiện bảng điều khiển web cập nhật luồng log và sự cố tức thời qua Server-Sent Events (SSE), tích hợp cảnh báo webhook cho sự cố nghiêm trọng, cùng bộ 108 kịch bản kiểm thử tự động (Vitest), 12 bước kiểm thử toàn trình cục bộ và 7 hạng mục kiểm tra triển khai thực tế trên CloudFront đều đạt kết quả tốt.
+\end{enumerate}
 
-Về mặt môn học, đề tài cho thấy cách chọn vị trí đặt tài nguyên theo đặc tính tải:
-tác vụ nhẹ, liên tục, cần quyền trên dữ liệu thì đặt ở máy ảo IaaS giá rẻ;
-tác vụ nặng, gián đoạn, không cần quyền thì đặt ở tài nguyên GPU theo phiên;
-hai bên giao tiếp qua một API chuẩn và một kênh mạng chỉ mở chiều ra.
-Ranh giới này đồng thời là ranh giới bảo mật: dữ liệu nhạy cảm và quyền hệ thống không bao giờ rời khỏi máy chủ.
+%------------------------------------------------------------------------------
+\subsection{Hạn chế của hệ thống}
+
+Bên cạnh những kết quả đạt được, hệ thống vẫn còn một số hạn chế về quy mô và tự động hóa vận hành:
+\begin{itemize}
+  \item \textbf{Mô hình giám sát đơn nút:} Hệ thống hiện chỉ thu thập và lưu trữ sự cố cục bộ cho một máy chủ duy nhất bằng SQLite và khóa đồng bộ trong bộ nhớ, chưa hỗ trợ giám sát tập trung nhiều máy chủ vệ tinh hoặc chạy đa bản sao backend.
+  \item \textbf{Chưa tự động hóa hoàn toàn tác vụ bảo trì:} Kịch bản sao lưu cơ sở dữ liệu lên Amazon S3 (\code{backup.sh}) và hàm dọn dẹp bản ghi quá hạn (\code{RETENTION_DAYS}) đã được xây dựng nhưng chưa lập lịch thực thi định kỳ; quy trình diễn tập khôi phục dữ liệu và xác nhận nhận email cảnh báo qua Amazon SNS chưa được kiểm chứng đầy đủ.
+  \item \textbf{Phòng vệ lớp biên và phân quyền truy cập:} Điểm cuối CloudFront công khai hiện dựa vào mã xác thực vận hành duy nhất và giới hạn tần suất, chưa tích hợp tường lửa ứng dụng web (AWS WAF), danh sách cho phép IP hay phân quyền nhiều vai trò người dùng.
+  \item \textbf{Khả năng truy vết lập luận và kiểm thử giao diện:} Chuỗi suy luận trung gian (\code{reasoning_content}) từ DeepSeek chưa được lưu trữ để người vận hành đối chiếu; giao diện mới chỉ hỗ trợ lọc trên 25 sự cố gần nhất và chưa có bộ kiểm thử tự động hóa thao tác trình duyệt cũng như kiểm thử chịu tải.
+\end{itemize}
 
 %------------------------------------------------------------------------------
 \subsection{Hướng phát triển}
 
-\paragraph{Ngắn hạn (sửa các hạn chế ở mục \ref{sec:limits}).}
-\begin{itemize}
-  \item Thay cookie chứa token bằng mã phiên ngẫu nhiên; chỉ tin \code{X-Forwarded-For} từ proxy đã biết.
-  \item Gọi \code{purgeOlderThan} định kỳ theo \code{RETENTION_DAYS}; thêm \code{/v1/models} vào mock LLM.
-  \item Đo và ghi lại số liệu với vLLM thật (Bảng \ref{tab:remote}).
-\end{itemize}
+Để nâng cao tính sẵn sàng, khả năng mở rộng và độ tin cậy trong môi trường vận hành thực tế, đề tài có thể được phát triển theo bốn hướng chính (Bảng~\ref{tab:future-work}):
 
-\paragraph{Triển khai đám mây.}
-\begin{itemize}
-  \item Đóng gói backend thành image Docker đa kiến trúc (\code{linux/amd64}, \code{linux/arm64}) và Docker Compose gồm backend + mock LLM.
-  \item Triển khai lên OCI \code{VM.Standard.A1.Flex} như thiết kế ở mục \ref{sec:oci-design}, với systemd và reverse proxy TLS;
-  lưu CSDL trên Block Volume để tách vòng đời dữ liệu khỏi máy ảo.
-  \item Thay Quick Tunnel bằng Named Tunnel (tên miền cố định, Cloudflare Access) để không phải sửa cấu hình mỗi phiên.
-\end{itemize}
-
-\paragraph{Co giãn và chi phí.}
-\begin{itemize}
-  \item Chuyển nút suy luận sang dịch vụ GPU serverless có scale-to-zero: GPU chỉ bật khi có cửa sổ log mới,
-  phù hợp với tải gián đoạn của bài toán (khử trùng lặp đã loại phần lớn lời gọi không cần thiết).
-  \item Khi chạy nhiều backend cho nhiều máy chủ, dùng một hàng đợi (ví dụ Redis Streams) trước nút suy luận để gom
-  request và tận dụng batching của vLLM.
-  \item Chuyển single-flight và giới hạn tần suất sang kho dùng chung nếu backend chạy nhiều bản sao.
-\end{itemize}
-
-\paragraph{Chất lượng phân loại.}
-\begin{itemize}
-  \item Xây tập log có gán nhãn (gồm cả mẫu prompt injection) để đo độ chính xác, độ phủ của LLM và so sánh với
-  luật kiểu fail2ban.
-  \item Kết hợp tiền lọc bằng luật: chỉ gọi LLM khi luật phát hiện dấu hiệu bất thường, giảm thêm số lượt GPU.
-  \item Cửa sổ theo thời gian thay vì theo số dòng, và ghi nhớ vị trí đọc giữa các lần quét để không bỏ sót dòng.
-  \item Cho phép hành động có người duyệt: hệ thống đề xuất lệnh chặn IP, người vận hành xác nhận trên dashboard,
-  và một thành phần riêng có quyền tối thiểu thực hiện. Tác tử phân tích vẫn giữ nguyên tắc chỉ đọc.
-\end{itemize}
+\begin{table}[h!]
+\centering
+\caption{Định hướng phát triển và mở rộng hệ thống Cloud Sentinel}
+\label{tab:future-work}
+\footnotesize
+\begin{tabularx}{\textwidth}{L{4.2cm} X}
+\toprule
+\textbf{Hướng phát triển} & \textbf{Giải pháp kỹ thuật đề xuất} \\
+\midrule
+Hoàn thiện tự động hóa vận hành và bảo vệ biên & Lập lịch chạy tự động tác vụ sao lưu SQLite lên S3 bằng \code{systemd} timer kèm diễn tập khôi phục; kích hoạt lịch dọn dẹp dữ liệu cũ; bổ sung AWS WAF (Managed Rules, giới hạn theo vùng/IP) trước CloudFront và tích hợp xác thực OAuth2/OIDC. \\
+Mở rộng sang kiến trúc đa nút (Multi-host) & Tách bộ đọc và làm sạch log thành agent nhẹ cài đặt trên nhiều máy chủ, gửi sự kiện log về trung tâm qua hàng đợi tin nhắn (Amazon SQS hoặc Kinesis Data Streams) và chuyển kho lưu trữ sang cơ sở dữ liệu quản lý (Amazon RDS PostgreSQL) để hỗ trợ cân bằng tải đa bản sao. \\
+Nâng cao năng lực phân tích AI và phản ứng có kiểm soát & Lưu trữ tùy chọn trường \code{reasoning_content} để tăng tính giải thích cho chuyên viên bảo mật; xây dựng bộ dữ liệu log chuẩn để đánh giá định lượng độ chính xác phân loại; bổ sung quy trình phản ứng bán tự động có con người phê duyệt (Human-in-the-loop) cho phép chặn IP trực tiếp trên AWS WAF hoặc Security Group. \\
+Hoàn thiện giao diện và kiểm thử hiệu năng & Kết nối bảng sự cố trên giao diện với phân trang phía máy chủ (\code{GET /api/incidents}) để tra cứu toàn bộ lịch sử; bổ sung kiểm thử tự động đầu-cuối trên trình duyệt và kiểm thử chịu tải với lưu lượng log mật độ cao. \\
+\bottomrule
+\end{tabularx}
+\end{table}
