@@ -6,126 +6,102 @@
 %------------------------------------------------------------------------------
 \subsection{Điện toán đám mây và các mô hình dịch vụ}
 
-Theo NIST \cite{nist800145}, điện toán đám mây là mô hình cho phép truy cập qua mạng, theo yêu cầu,
-tới một tập tài nguyên tính toán dùng chung (mạng, máy chủ, lưu trữ, ứng dụng, dịch vụ),
-có thể cấp phát và thu hồi nhanh với nỗ lực quản lý tối thiểu.
-NIST nêu năm đặc tính cốt lõi: tự phục vụ theo yêu cầu, truy cập mạng rộng rãi, gộp tài nguyên,
-co giãn nhanh và dịch vụ được đo lường.
+Theo định nghĩa của NIST \cite{nist800145}, điện toán đám mây là mô hình cho phép truy cập qua mạng, theo yêu cầu, tới một tập tài nguyên tính toán dùng chung (mạng, máy chủ, lưu trữ, ứng dụng và dịch vụ) có thể cấp phát và thu hồi nhanh với nỗ lực quản lý tối thiểu. Năm đặc tính cốt lõi của mô hình này bao gồm: tự phục vụ theo yêu cầu (\emph{on-demand self-service}), truy cập mạng rộng rãi (\emph{broad network access}), gộp tài nguyên (\emph{resource pooling}), co giãn nhanh (\emph{rapid elasticity}) và dịch vụ được đo lường (\emph{measured service}).
 
-Ba mô hình dịch vụ cơ bản:
+Trong thực tế triển khai trên AWS và tích hợp AI, hệ thống vận dụng đồng thời ba nhóm mô hình dịch vụ:
 \begin{itemize}
-  \item \textbf{IaaS} (Infrastructure as a Service): người dùng thuê máy ảo, mạng, đĩa; tự quản lý hệ điều hành trở lên.
-  Trong đề tài, máy ảo OCI \code{VM.Standard.A1.Flex} chạy backend thuộc mô hình này.
-  \item \textbf{PaaS} (Platform as a Service): nhà cung cấp quản lý cả hệ điều hành và runtime; người dùng chỉ đưa mã lên.
-  Kaggle Notebook gần với mô hình này: người dùng nhận một môi trường Python có sẵn GPU, không quản lý máy chủ bên dưới,
-  nhưng phiên bị giới hạn thời gian (tối đa 12 giờ).
-  \item \textbf{SaaS} (Software as a Service): phần mềm hoàn chỉnh dùng qua mạng.
-  Discord/Slack webhook mà hệ thống gửi cảnh báo tới là ví dụ.
+  \item \textbf{IaaS (Infrastructure as a Service):} Nhà cung cấp đảm nhận phần cứng, ảo hóa và hạ tầng mạng; người dùng kiểm soát từ hệ điều hành trở lên. Máy ảo Amazon EC2 chạy tác nhân thu thập log, Nginx và cơ sở dữ liệu cục bộ của Cloud Sentinel thuộc mô hình này.
+  \item \textbf{Dịch vụ quản lý (Managed Services / PaaS):} Nhà cung cấp vận hành toàn bộ nền tảng bên dưới, người dùng chỉ cấu hình chính sách và sử dụng qua giao diện lập trình. Các dịch vụ như Amazon CloudFront, AWS Systems Manager (SSM), Amazon S3 và Amazon CloudWatch giúp giảm tải vận hành so với việc tự dựng hạ tầng tương đương trên máy ảo.
+  \item \textbf{SaaS và API-as-a-Service:} Phần mềm hoặc năng lực suy luận AI được tiêu thụ trực tiếp qua giao thức HTTPS. Trong Cloud Sentinel, DeepSeek API đóng vai trò nút suy luận LLM theo mô hình gọi dịch vụ trả theo mức dùng, còn Discord/Slack webhook đảm nhận kênh cảnh báo sự cố.
 \end{itemize}
 
 %------------------------------------------------------------------------------
-\subsection{Máy ảo và Instance Metadata Service}
+\subsection{Siêu dữ liệu máy ảo (AWS IMDSv2) và Hạ tầng dưới dạng mã (IaC)}
 
-Mỗi máy ảo trên đám mây công cộng có một dịch vụ metadata nội bộ, truy cập qua địa chỉ link-local
-\code{169.254.169.254}. Dịch vụ này trả về thông tin của chính máy ảo: định danh, shape, vùng, availability domain.
-Oracle Cloud Infrastructure (OCI) cung cấp IMDS phiên bản 2 tại \code{http://169.254.169.254/opc/v2/instance/};
-phiên bản 2 bắt buộc header \code{Authorization: Bearer Oracle} \cite{ociimds}.
-Header bắt buộc này giúp chặn một lớp tấn công SSRF đơn giản: một request bị điều hướng từ ứng dụng web
-thường không mang được header tuỳ ý.
+\subsubsection{Instance Metadata Service phiên bản 2 (IMDSv2)}
 
-Cloud Sentinel gọi IMDSv2 với thời gian chờ 800\,ms. Trên laptop, request thất bại nhanh và hệ thống dùng
-giá trị mô phỏng (\code{local-laptop-sim}, \code{VM.Standard.A1.Flex (Sim)}). Nhờ vậy cùng một mã nguồn chạy được ở cả hai nơi.
+Mỗi máy ảo chạy trên đám mây công cộng đều có thể truy vấn thông tin định danh của chính nó (instance ID, loại máy ảo, vùng sẵn sàng) thông qua địa chỉ link-local nội bộ \code{169.254.169.254}. Trên AWS, Instance Metadata Service phiên bản 2 (IMDSv2) \cite{awsimds} áp dụng cơ chế hướng phiên (\emph{session-oriented}): tiến trình trên máy ảo phải gửi một yêu cầu \code{PUT} tới \code{/latest/api/token} kèm header thời hạn sống (TTL) để nhận mã phiên tạm thời, sau đó đính kèm header \code{X-aws-ec2-metadata-token} trong các yêu cầu \code{GET} tiếp theo.
+
+Cơ chế hai bước này khắc phục lỗ hổng Server-Side Request Forgery (SSRF) phổ biến ở phiên bản IMDSv1, do các yêu cầu bị điều hướng từ tầng ứng dụng web thông thường khó có thể thực hiện phương thức \code{PUT} và gán header tùy chỉnh. Cloud Sentinel gọi IMDSv2 với thời gian chờ ngắn (800\,ms) để gắn ngữ cảnh hạ tầng vào bản ghi phân tích; khi chạy cục bộ trên máy cá nhân, hệ thống tự động chuyển sang giá trị dự phòng qua biến môi trường.
+
+\subsubsection{Hạ tầng dưới dạng mã (Infrastructure as Code)}
+
+Hạ tầng dưới dạng mã (IaC) là phương pháp định nghĩa và quản lý tài nguyên đám mây (mạng ảo, nhóm bảo mật, máy ảo, quyền IAM, phân phối CDN) bằng các tệp mã nguồn khai báo thay vì thao tác thủ công trên giao diện web. Đề tài sử dụng \textbf{Terraform} với mô hình khai báo: người vận hành mô tả trạng thái mong muốn của hạ tầng, công cụ tự tính toán sai khác so với trạng thái hiện tại và áp dụng thay đổi một cách nhất quán, có thể kiểm soát phiên bản và tái lập toàn bộ hệ thống khi cần.
 
 %------------------------------------------------------------------------------
-\subsection{Twelve-Factor App và environment parity}
+\subsection{Twelve-Factor App và tính nhất quán môi trường}
 
-Twelve-Factor App \cite{twelvefactor} là tập nguyên tắc cho ứng dụng chạy trên đám mây.
-Hai nguyên tắc được áp dụng trực tiếp:
+Phương pháp luận Twelve-Factor App \cite{twelvefactor} đề xuất các nguyên tắc thiết kế phần mềm hiện đại cho môi trường đám mây. Cloud Sentinel áp dụng trực tiếp hai nguyên tắc trọng tâm:
 \begin{itemize}
-  \item \textbf{Factor III -- Config}: mọi cấu hình khác nhau giữa các môi trường (đường dẫn log, URL của LLM, token)
-  được đặt trong biến môi trường, không đặt trong mã.
-  \item \textbf{Factor X -- Dev/prod parity}: môi trường phát triển và môi trường chạy thật càng giống nhau càng tốt.
-  Backend dùng cùng một bản build; chỉ file \code{.env} quyết định đọc \code{./mock_logs/auth.log} hay \code{/var/log/auth.log}.
+  \item \textbf{Factor III -- Config:} Toàn bộ cấu hình biến thiên theo môi trường (đường dẫn tệp log, địa chỉ API LLM, khóa xác thực, chế độ suy luận) được tách khỏi mã nguồn và nạp qua biến môi trường. Trên AWS, các khóa bí mật được lưu tập trung tại AWS SSM Parameter Store và chỉ nạp vào tiến trình lúc khởi chạy.
+  \item \textbf{Factor X -- Dev/prod parity:} Thu hẹp tối đa khác biệt giữa môi trường phát triển cục bộ và môi trường vận hành trên đám mây. Backend sử dụng cùng một mã nguồn TypeScript (Node.js 22, Hono); chỉ thông số cấu hình quyết định hệ thống đọc log giả lập hay log thật (\code{/var/log/auth.log}, \code{/var/log/nginx/access.log}), và gọi mock LLM hay DeepSeek API.
 \end{itemize}
 
 %------------------------------------------------------------------------------
-\subsection{GPU trên đám mây và suy luận LLM}
+\subsection{Kiến trúc mạng biên và quản trị không mở cổng}
 
-\subsubsection{GPU NVIDIA T4 và kiểu số thực}
+\subsubsection{Mạng phân phối biên Amazon CloudFront và bảo vệ máy chủ gốc}
 
-NVIDIA Tesla T4 dùng kiến trúc Turing (compute capability 7.5), có 16\,GB bộ nhớ GDDR6 \cite{t4}.
-Turing hỗ trợ Tensor Core cho FP16 và INT8 nhưng \emph{không} hỗ trợ BF16 ở mức phần cứng;
-BF16 chỉ có từ kiến trúc Ampere (compute capability 8.0). Nhiều checkpoint LLM hiện nay được phát hành ở BF16,
-nên khi chạy trên T4 phải ép kiểu sang FP16 (\code{--dtype float16}).
-
-\subsubsection{Lượng tử hoá trọng số 4-bit}
-
-Một mô hình 9 tỉ tham số ở FP16 cần khoảng $9 \times 10^9 \times 2\,\text{byte} \approx 18\,\text{GB}$ chỉ cho trọng số,
-vượt quá 16\,GB của T4. Lượng tử hoá trọng số xuống 4 bit (W4A16: trọng số 4 bit, kích hoạt 16 bit) giảm con số này
-xuống khoảng một phần tư. AWQ (Activation-aware Weight Quantization) \cite{awq} chọn giữ chính xác các kênh trọng số
-quan trọng dựa trên độ lớn kích hoạt, nhờ đó mất mát độ chính xác nhỏ.
-Checkpoint dùng trong đề tài (\code{drawais/Qwen3.5-9B-AWQ-INT4}) được lưu ở định dạng \code{compressed-tensors}
-và được vLLM nạp bằng cờ \code{--quantization compressed-tensors}.
-
-\subsubsection{vLLM}
-
-vLLM \cite{vllm,vllmdocs} là máy chủ suy luận LLM mã nguồn mở. Các đặc điểm được đề tài sử dụng:
+Khi triển khai giao diện giám sát công khai trên Internet, việc mở trực tiếp cổng ứng dụng hoặc cổng HTTP của máy ảo EC2 ra toàn mạng (\code{0.0.0.0/0}) làm tăng bề mặt tấn công và đòi hỏi tự quản lý chứng chỉ TLS. Amazon CloudFront \cite{cloudfront} giải quyết bài toán này bằng cách đóng vai trò lớp biên (edge):
 \begin{itemize}
-  \item \textbf{API tương thích OpenAI}: \code{POST /v1/chat/completions}, \code{GET /v1/models}.
-  Backend gọi được cả vLLM thật lẫn mock server cục bộ bằng cùng một client.
-  \item \textbf{PagedAttention}: quản lý KV cache theo khối như trang bộ nhớ ảo, giảm phân mảnh.
-  \item \textbf{Automatic Prefix Caching (APC)}: các request có cùng tiền tố (ở đây là system prompt cố định)
-  dùng lại các khối KV đã tính. System prompt của Cloud Sentinel được giữ tĩnh để tận dụng cơ chế này.
-  \item \textbf{Structured output}: tham số \code{response_format} kiểu \code{json_schema} ép bộ giải mã chỉ sinh
-  chuỗi hợp lệ theo lược đồ JSON cho trước.
-  \item \textbf{Xác thực bằng API key}: cờ \code{--api-key} buộc mọi request mang header \code{Authorization: Bearer}.
+  \item \textbf{Chấm dứt TLS tại biên:} CloudFront cung cấp HTTPS công khai với chứng chỉ mặc định (\code{*.cloudfront.net}) và tự động chuyển hướng HTTP sang HTTPS, đảm bảo cookie phiên đăng nhập \code{Secure; SameSite=Strict} hoạt động đúng chuẩn trình duyệt.
+  \item \textbf{Cô lập máy chủ gốc (Origin Isolation):} Security Group của EC2 chỉ cho phép lưu lượng cổng 80 đến từ dải IP định danh của CloudFront (\code{com.amazonaws.global.cloudfront.origin-facing}), từ chối mọi truy cập trực tiếp vào địa chỉ IP công khai của máy chủ ở các cổng 80, 443 và 8501.
+  \item \textbf{Reverse Proxy nội bộ:} Nginx trên EC2 nhận lưu lượng từ CloudFront, áp dụng giới hạn tần suất (rate limiting) cho điểm cuối đăng nhập, bổ sung các header bảo mật (HSTS, \code{nosniff}, \code{frame-deny}) và chuyển tiếp về backend lắng nghe nội bộ tại \code{127.0.0.1:8501}.
 \end{itemize}
 
-%------------------------------------------------------------------------------
-\subsection{Kết nối mạng: Cloudflare Quick Tunnel}
+\subsubsection{Quản trị máy chủ qua AWS SSM Session Manager}
 
-Phiên Kaggle không có địa chỉ IP công khai và không cho mở cổng vào. Cloudflare Tunnel \cite{cftunnel}
-giải quyết việc này bằng tiến trình \code{cloudflared} chạy bên trong phiên: tiến trình mở kết nối \emph{ra ngoài} (outbound)
-tới mạng biên của Cloudflare, rồi Cloudflare chuyển tiếp các request HTTPS gửi tới một tên miền
-\code{*.trycloudflare.com} về cổng cục bộ \code{127.0.0.1:8000}. Chế độ \emph{Quick Tunnel} không cần tài khoản,
-nhưng URL thay đổi mỗi lần khởi động và tunnel là công khai. Vì vậy API key của vLLM là lớp kiểm soát truy cập duy nhất.
+Thay vì mở cổng SSH (22) công khai và quản lý khóa riêng thủ công, AWS SSM Session Manager cho phép mở phiên dòng lệnh và chuyển tiếp cổng (port forwarding) thông qua tác nhân SSM cài sẵn trên EC2. Kết nối được khởi tạo theo chiều đi ra (\emph{outbound-only}) tới dịch vụ AWS và được kiểm soát chặt bằng phân quyền IAM, loại bỏ hoàn toàn nhu cầu mở cổng quản trị ra Internet.
 
 %------------------------------------------------------------------------------
-\subsection{Lưu trữ: SQLite ở chế độ WAL}
+\subsection{Mô hình ngôn ngữ lớn qua API và suy luận có cấu trúc}
 
-SQLite là CSDL nhúng, lưu trong một file. Ở chế độ mặc định (rollback journal), một giao dịch ghi khoá cả CSDL
-và chặn người đọc. Chế độ Write-Ahead Logging (WAL) \cite{sqlitewal} ghi thay đổi vào file \code{-wal} riêng;
-người đọc tiếp tục đọc bản chụp cũ trong khi người ghi nối thêm vào WAL. Với một tiến trình ghi (bộ phân loại)
-và nhiều request đọc (dashboard), WAL phù hợp và không cần một máy chủ CSDL riêng.
+\subsubsection{Chuyển dịch sang LLM-as-a-Service với DeepSeek API}
+
+Việc tự vận hành máy chủ suy luận LLM (như vLLM trên GPU thuê theo phiên) đòi hỏi duy trì tiến trình GPU, xử lý giới hạn thời gian phiên và quản lý đường hầm mạng. Sử dụng dịch vụ LLM qua API chuẩn tương thích OpenAI --- cụ thể là \textbf{DeepSeek API} với mô hình \code{deepseek-flash} --- cho phép hệ thống tách hẳn bài toán hạ tầng GPU, đạt tính sẵn sàng cao, loại bỏ địa chỉ đường hầm tạm thời và trả phí linh hoạt theo lượng token tiêu thụ. Kiến trúc client của Cloud Sentinel vẫn giữ giao diện tương thích OpenAI, cho phép chuyển đổi sang mô hình giả lập cục bộ hoặc nút vLLM tự triển khai chỉ bằng thay đổi cấu hình.
+
+\subsubsection{Chế độ suy luận (Thinking / Reasoning) và đánh đổi độ trễ}
+
+Các mô hình LLM thế hệ mới hỗ trợ chế độ suy luận nội bộ (\emph{thinking mode}), trong đó mô hình sinh ra chuỗi lập luận trung gian trước khi đưa ra câu trả lời cuối cùng. Với tác vụ phân loại log bảo mật, việc bật suy luận (ví dụ mức \code{high}) giúp mô hình đối chiếu nhiều dòng log, phân biệt chính xác hơn giữa quét lỗ hổng, tấn công vét cạn mật khẩu và lỗi xác thực thông thường. Tuy nhiên, chuỗi suy luận được tính vào hạn mức \code{max_tokens} và làm tăng độ trễ phản hồi (đo thực tế tăng từ khoảng 1,3\,giây khi tắt suy luận lên khoảng 6\,giây ở mức \code{high}). Do đó, hệ thống cần cấu hình ngân sách token đủ lớn (tối thiểu 2048 token) và chỉ lấy phần kết luận đã chuẩn hóa, không lưu trữ hay hiển thị chuỗi lập luận thô.
+
+\subsubsection{Đầu ra JSON có cấu trúc và kiểm định lược đồ}
+
+Để kết quả từ LLM có thể lưu vào cơ sở dữ liệu và hiển thị tự động trên giao diện, đầu ra phải tuân thủ cấu trúc cố định thay vì văn bản tự do. DeepSeek API hỗ trợ chế độ JSON (\code{response_format: {"type": "json_object"}}), yêu cầu lời nhắc hệ thống (system prompt) nêu rõ định dạng JSON kèm ví dụ minh họa. Vì JSON Mode chỉ đảm bảo cú pháp JSON hợp lệ mà không tự động cưỡng chế kiểu dữ liệu từng trường, Cloud Sentinel bổ sung lớp kiểm định chặt ở tầng ứng dụng bằng thư viện \textbf{Zod}: mọi trường bị thiếu, sai giá trị liệt kê (\code{threat_category}, \code{severity}) hoặc thừa trường ngoài đặc tả đều bị từ chối trước khi ghi nhận sự cố.
 
 %------------------------------------------------------------------------------
-\subsection{Server-Sent Events}
+\subsection{Lưu trữ dữ liệu: SQLite chế độ WAL và sao lưu đám mây}
 
-SSE \cite{sse} là cơ chế HTTP một chiều: trình duyệt mở một kết nối \code{GET} kéo dài với
-\code{Content-Type: text/event-stream}; máy chủ ghi các khối \code{event:} / \code{data:} khi có dữ liệu mới.
-So với WebSocket, SSE đơn giản hơn, đi qua proxy HTTP bình thường, và \code{EventSource} của trình duyệt tự kết nối lại.
-Dashboard chỉ cần nhận sự cố mới từ máy chủ nên SSE là đủ.
+SQLite là hệ quản trị cơ sở dữ liệu quan hệ nhúng, lưu trữ toàn bộ bảng và chỉ mục trong một tệp cục bộ mà không cần tiến trình máy chủ riêng. Ở chế độ mặc định (\emph{rollback journal}), mỗi giao dịch ghi sẽ khóa toàn bộ cơ sở dữ liệu và chặn các tiến trình đọc. Chế độ \textbf{Write-Ahead Logging (WAL)} \cite{sqlitewal} khắc phục hạn chế này bằng cách ghi thay đổi nối tiếp vào tệp \code{-wal} riêng biệt, cho phép nhiều yêu cầu đọc từ dashboard hoạt động đồng thời với tiến trình ghi sự cố từ bộ phân loại.
+
+Để đảm bảo độ bền dữ liệu trên đám mây, các bản sao lưu nhất quán của cơ sở dữ liệu SQLite (tạo bằng cơ chế online backup nhằm tránh hỏng tệp WAL đang mở) được tải lên \textbf{Amazon S3} --- dịch vụ lưu trữ đối tượng có độ bền cao --- tách biệt khỏi vòng đời của máy ảo EC2.
+
+%------------------------------------------------------------------------------
+\subsection{Truyền dữ liệu thời gian thực với Server-Sent Events (SSE)}
+
+Server-Sent Events (SSE) \cite{sse} là chuẩn truyền thông một chiều từ máy chủ tới trình duyệt trên nền HTTP thông thường. Trình duyệt mở một kết nối \code{GET} duy trì lâu dài với kiểu nội dung \code{text/event-stream}; máy chủ đẩy các sự kiện dạng văn bản (\code{event:} / \code{data:}) ngay khi phát sinh dữ liệu mới và gửi tín hiệu giữ kết nối (\emph{heartbeat}) định kỳ.
+
+So với WebSocket, SSE gọn nhẹ hơn, tương thích tự nhiên với cookie xác thực \code{HttpOnly}, đi qua proxy HTTP dễ dàng và đối tượng \code{EventSource} của trình duyệt có sẵn cơ chế tự động kết nối lại khi đứt quãng. Cloud Sentinel dùng SSE cho cả hai luồng thời gian thực: cập nhật sự cố mới (\code{/api/stream}) và phát trực tiếp các dòng log đã làm sạch (\code{/api/logs/stream}). Khi triển khai sau CloudFront và Nginx, hệ thống bắt buộc tắt bộ đệm phản hồi (\code{proxy\_buffering off}) và tắt bộ nhớ đệm CDN (\code{Managed-CachingDisabled}) để sự kiện được truyền tức thời thay vì bị gom gói tại lớp trung gian.
 
 %------------------------------------------------------------------------------
 \subsection{Các mẫu tấn công được phân loại}
 
+Cloud Sentinel tập trung phân tích nhật ký xác thực SSH và nhật ký truy cập web để nhận diện bốn nhóm hành vi chính:
 \begin{itemize}
-  \item \textbf{SSH brute force}: nhiều dòng \code{Failed password} hoặc \code{Invalid user} liên tiếp từ một địa chỉ,
-  thường thử các tài khoản phổ biến (\code{root}, \code{admin}, \code{oracle}, \code{guest}).
-  \item \textbf{Dò quét đường dẫn nhạy cảm (probe scan)}: request tới \code{/.env}, \code{/.git}, \code{/wp-login.php},
-  \code{/phpmyadmin}, \code{/actuator}, thường trả về 404. Đây là bước trinh sát trước khi khai thác.
-  \item \textbf{Lỗi xác thực đơn lẻ}: một vài lần đăng nhập sai, có thể do người dùng hợp lệ gõ nhầm.
-  \item \textbf{Lưu lượng bình thường}: \code{GET /}, \code{GET /health} trả về 200.
+  \item \textbf{Tấn công vét cạn SSH (\code{BRUTE_FORCE}):} Xuất hiện liên tiếp nhiều dòng \code{Failed password} hoặc \code{Invalid user} từ cùng nguồn, thường nhắm vào các tài khoản phổ biến như \code{root}, \code{admin} hoặc \code{ubuntu}.
+  \item \textbf{Dò quét đường dẫn nhạy cảm (\code{PROBE_SCAN}):} Các yêu cầu HTTP truy vấn tới tệp cấu hình hoặc trang quản trị như \code{.env}, \code{.git}, \code{wp-login.php}, \code{phpmyadmin}, thường nhận mã phản hồi 404.
+  \item \textbf{Lỗi xác thực đơn lẻ (\code{AUTH_FAILURE}):} Số ít lần đăng nhập thất bại rời rạc, có thể bắt nguồn từ thao tác gõ nhầm của người quản trị hợp lệ.
+  \item \textbf{Lưu lượng bình thường (\code{BENIGN}):} Các yêu cầu hợp lệ như kiểm tra sức khỏe dịch vụ (\code{/healthz}) hoặc truy cập trang chủ trả về mã 200.
 \end{itemize}
-Công cụ truyền thống như fail2ban \cite{fail2ban} xử lý brute force bằng luật regex và ngưỡng đếm.
-LLM bổ sung khả năng tóm tắt, gom IoC và đề xuất biện pháp bằng ngôn ngữ tự nhiên, nhưng đổi lại cần kiểm soát đầu ra chặt chẽ.
+Các công cụ truyền thống như \code{fail2ban} \cite{fail2ban} phát hiện tấn công hiệu quả bằng biểu thức chính quy và ngưỡng đếm, nhưng thiếu ngữ cảnh tổng hợp. Việc kết hợp LLM giúp tóm tắt diễn biến, trích xuất chỉ dấu xâm nhập (IoC) và đề xuất biện pháp xử lý bằng ngôn ngữ tự nhiên.
 
 %------------------------------------------------------------------------------
-\subsection{Prompt injection và nguyên tắc tác tử chỉ đọc}
+\subsection{Prompt Injection và nguyên tắc tác tử chỉ đọc}
 
-Log là dữ liệu do bên ngoài kiểm soát: kẻ tấn công có thể đặt tên người dùng SSH hay User-Agent HTTP thành
-một chuỗi chỉ thị cho LLM. OWASP xếp prompt injection là rủi ro số một đối với ứng dụng LLM \cite{owasp-llm}.
-Biện pháp của đề tài là giới hạn \emph{khả năng} thay vì cố lọc \emph{nội dung}:
-backend không có đường thực thi lệnh (không import \code{child_process}),
-đầu ra LLM chỉ được coi là dữ liệu và phải qua kiểm tra lược đồ, và mọi trường văn bản đều bị giới hạn độ dài.
-Kẻ tấn công có thể làm sai \emph{kết luận} phân loại, nhưng không thể khiến hệ thống \emph{hành động}.
+Nhật ký hệ thống là dữ liệu không đáng tin cậy vì bị tác động trực tiếp từ bên ngoài: kẻ tấn công có thể cố tình chèn chuỗi chỉ thị độc hại vào tên người dùng SSH, đường dẫn URL hoặc header \code{User-Agent}. Tổ chức OWASP xếp \emph{Prompt Injection} là rủi ro bảo mật hàng đầu đối với các ứng dụng tích hợp LLM \cite{owasp-llm}.
+
+Thay vì chỉ dựa vào bộ lọc văn bản vốn dễ bị qua mặt, Cloud Sentinel áp dụng nguyên tắc phòng thủ theo chiều sâu bằng cách \emph{giới hạn năng lực} của tác tử:
+\begin{enumerate}
+  \item \textbf{Làm sạch trước khi gửi:} Bộ lọc biểu thức chính quy loại bỏ mật khẩu, token, cookie, chuỗi JWT, khóa AWS và email ngay tại máy chủ, đồng thời giữ lại địa chỉ IP nguồn làm chỉ dấu điều tra.
+  \item \textbf{Tác tử chỉ đọc (Read-only):} Mã nguồn backend không sử dụng các API thực thi tiến trình hệ điều hành (như \code{child_process} hay \code{eval}) và chạy dưới tài khoản hệ thống không đặc quyền.
+  \item \textbf{Coi đầu ra LLM là dữ liệu không tin cậy:} Kết quả từ mô hình bắt buộc vượt qua bước kiểm định lược đồ Zod nghiêm ngặt với giới hạn độ dài rõ ràng, và chỉ dùng để hiển thị hoặc cảnh báo, không bao giờ được tự động thực thi thành lệnh hệ thống.
+\end{enumerate}

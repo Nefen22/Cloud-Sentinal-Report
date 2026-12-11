@@ -5,7 +5,7 @@
 \usepackage[vietnamese]{babel}
 \setmainfont{Times New Roman}
 \setsansfont{Arial}
-\setmonofont{Consolas}
+\setmonofont{Liberation Mono}
 \usepackage[unicode,hidelinks]{hyperref}
 \hypersetup{urlcolor=blue,linkcolor=black,citecolor=black,colorlinks=true}
 \usepackage{geometry}
@@ -49,6 +49,7 @@
 \newtheorem{definition}{Định nghĩa}
 \newcolumntype{M}[1]{>{\centering\arraybackslash}m{#1}}
 \newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{R}[1]{>{\raggedleft\arraybackslash}p{#1}}
 %------------------------- layout & margin -------------------------%
 \geometry{
     a4paper,
@@ -162,8 +163,8 @@ KHOA KHOA HỌC VÀ KĨ THUẬT MÁY TÍNH \\
 \large
 \begin{tabular}{lrlc}
 \fontsize{12pt}{20pt}\selectfont
-\hspace{3 cm}   & Giảng viên hướng dẫn: & \textcolor{red}{[Tên giảng viên]} & \\
-                & Sinh viên thực hiện:  & \textcolor{red}{[Họ và tên]} & \textcolor{red}{[MSSV]} \\
+\hspace{3 cm}   & Giảng viên hướng dẫn: & \textcolor{red}{PGS.TS Nguyễn Quang Hùng} & \\
+                & Sinh viên thực hiện:  & \textcolor{red}{Chu Minh Nguyên} & \textcolor{red}{[2312332]} \\
                 &   & \textcolor{red}{[Họ và tên]} & \textcolor{red}{[MSSV]} \\
 \end{tabular}
 \end{table}
@@ -187,7 +188,7 @@ KHOA KHOA HỌC VÀ KĨ THUẬT MÁY TÍNH \\
     \hline\hline
     1 & \textcolor{red}{[MSSV]} & \textcolor{red}{[Họ và tên]} & \textcolor{red}{[Nhiệm vụ]} & 100\% \\
     \hline
-    2 & \textcolor{red}{[MSSV]} & \textcolor{red}{[Họ và tên]} & \textcolor{red}{[Nhiệm vụ]} & 100\% \\
+    2 & \textcolor{red}{2312332} & \textcolor{red}{Chu Minh Nguyên} & \textcolor{red}{Thiết kế kiến trúc} & 100\% \\
     \hline
 \end{tabular}
 \end{table}
@@ -204,9 +205,9 @@ KHOA KHOA HỌC VÀ KĨ THUẬT MÁY TÍNH \\
 
 \input{chapters/ch1_introduction}
 \input{chapters/ch2_background}
-\input{chapters/ch3_requirements}
+%\input{chapters/ch3_requirements}
 \input{chapters/ch4_design}
-\input{chapters/ch5_implementation}
+%\input{chapters/ch5_implementation}
 \input{chapters/ch6_evaluation}
 \input{chapters/ch7_conclusion}
 

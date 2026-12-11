@@ -4,82 +4,59 @@
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
 %------------------------------------------------------------------------------
-\subsection{Bối cảnh}
+\subsection{Bối cảnh và động lực}
 
-Một máy ảo công khai trên đám mây bị quét gần như ngay khi có địa chỉ IP.
-Chỉ sau vài phút, log xác thực SSH (\code{/var/log/auth.log}) bắt đầu xuất hiện các dòng
-\code{Failed password for invalid user ...}, còn log truy cập web ghi lại các request tới
-\code{/.env}, \code{/wp-login.php} hay \code{/phpmyadmin}.
-Với một nhóm nhỏ hoặc một sinh viên vận hành vài máy ảo, việc đọc log thủ công mỗi ngày là không khả thi.
-Các hệ thống SIEM thương mại thì quá nặng và quá đắt cho quy mô này.
+Các máy chủ triển khai công khai trên nền tảng điện toán đám mây thường xuyên đối mặt với các hoạt động quét lỗ hổng và tấn công tự động nhắm vào dịch vụ truy cập từ xa cũng như tầng ứng dụng web. Đối với các nhóm phát triển nhỏ hoặc môi trường học thuật, việc theo dõi nhật ký hệ thống (log) thủ công hàng ngày không thể đáp ứng kịp thời, trong khi các hệ thống quản lý sự kiện và thông tin bảo mật (SIEM) thương mại lại đòi hỏi chi phí và tài nguyên vận hành vượt quá nhu cầu thực tế.
 
-Mô hình ngôn ngữ lớn (LLM) có khả năng đọc một đoạn log, nhận ra mẫu tấn công và tóm tắt bằng ngôn ngữ tự nhiên.
-Tuy nhiên, chạy một LLM ngay trên máy ảo cần giám sát gặp ba trở ngại:
+Sự phát triển của các mô hình ngôn ngữ lớn (LLM) mở ra hướng tiếp cận mới trong việc tự động đọc hiểu, phân loại và tóm tắt sự cố bảo mật từ dữ liệu log phi cấu trúc. Tuy nhiên, việc ứng dụng LLM trực tiếp vào giám sát máy chủ đặt ra ba thách thức cốt lõi:
 \begin{enumerate}
-  \item \textbf{Tài nguyên.} Máy ảo giá rẻ (ví dụ OCI Always Free \code{VM.Standard.A1.Flex} với CPU ARM) không có GPU.
-  Suy luận một mô hình 8--9 tỉ tham số trên CPU mất hàng chục giây đến hàng phút cho mỗi lần gọi.
-  \item \textbf{An toàn.} Nhiều "AI agent" được cấp quyền chạy lệnh shell. Nếu kẻ tấn công chèn được nội dung vào log
-  (prompt injection), mô hình có thể bị dẫn dắt để thực thi lệnh nguy hiểm trên chính máy cần bảo vệ.
-  \item \textbf{Riêng tư.} Log có thể chứa token, mật khẩu, cookie, email. Gửi log thô ra một dịch vụ bên ngoài là rò rỉ dữ liệu.
+  \item \textbf{Giới hạn tài nguyên:} Các máy ảo phổ thông chi phí thấp không có phần cứng tăng tốc chuyên dụng (GPU) để vận hành mô hình suy luận tại chỗ.
+  \item \textbf{Rủi ro an toàn hệ thống:} Trao quyền thực thi lệnh cho tác nhân AI trên máy chủ đang giám sát tiềm ẩn nguy cơ bị khai thác thông qua kỹ thuật tấn công chèn câu lệnh (prompt injection) từ chính dữ liệu log.
+  \item \textbf{Quyền riêng tư dữ liệu:} Nhật ký hệ thống có thể chứa thông tin xác thực và dữ liệu nhạy cảm, không được phép truyền nguyên bản ra các dịch vụ bên ngoài.
 \end{enumerate}
 
-Điện toán đám mây cho phép tách bài toán thành hai phần đặt ở hai nơi khác nhau:
-phần \emph{thu thập} nhẹ, chạy liên tục trên máy ảo cần giám sát; và phần \emph{suy luận} nặng,
-chạy trên một nút GPU thuê theo phiên (ở đây là Kaggle với GPU NVIDIA T4).
-Hai phần nói chuyện với nhau qua một đường hầm HTTPS và một API chuẩn tương thích OpenAI.
-Đây là ý tưởng của \textbf{Cloud Sentinel}.
+Dựa trên đặc trưng tách biệt tài nguyên của điện toán đám mây, đề tài xây dựng \textbf{Cloud Sentinel} --- một hệ thống trợ lý phân loại sự cố bảo mật tự động theo kiến trúc tách rời. Thành phần thu thập và làm sạch log gọn nhẹ chạy liên tục ở chế độ chỉ đọc ngay trên máy chủ đám mây, trong khi tác vụ suy luận bảo mật được chuyển giao cho dịch vụ LLM từ xa qua giao diện lập trình chuẩn hóa, kết hợp với hạ tầng đám mây an toàn và giao diện giám sát thời gian thực.
 
 %------------------------------------------------------------------------------
-\subsection{Mục tiêu}
+\subsection{Mục tiêu đề tài}
 
-Bài tập lớn xây dựng Cloud Sentinel, một trợ lý phân loại log bảo mật tự động, với các mục tiêu sau:
+Đề tài hướng tới xây dựng và triển khai hoàn chỉnh hệ thống Cloud Sentinel với bốn mục tiêu chính:
 \begin{enumerate}[label=M\arabic*.]
-  \item Đọc phần cuối log xác thực SSH và log truy cập web trên máy chủ, ở chế độ \emph{chỉ đọc}.
-  \item Làm sạch (sanitize) cửa sổ log ngay trên máy chủ trước khi gửi đi: xoá token, cookie, mật khẩu, JWT,
-  khoá AWS, khoá riêng, email.
-  \item Gửi cửa sổ log đã làm sạch cùng số liệu máy chủ tới một LLM từ xa; nhận về một đánh giá có cấu trúc
-  (loại mối đe doạ, mức độ, tóm tắt, chỉ dấu xâm nhập IoC, biện pháp đề xuất).
-  \item Kiểm tra chặt đầu ra của LLM theo một lược đồ JSON trước khi lưu. Đầu ra của mô hình không bao giờ được thực thi.
-  \item Lưu sự cố vào SQLite, đẩy cập nhật thời gian thực tới dashboard web qua Server-Sent Events (SSE),
-  và gửi cảnh báo qua webhook Discord/Slack khi mức độ là \code{HIGH} hoặc \code{CRITICAL}.
-  \item Chạy giống hệt nhau trên laptop và trên máy ảo đám mây, chỉ khác file cấu hình (nguyên tắc
-  \emph{environment parity} của Twelve-Factor App \cite{twelvefactor}).
-  \item Tiết kiệm GPU: không gọi LLM khi cửa sổ log không đổi, và không gửi hai request song song cho cùng một cửa sổ.
+  \item \textbf{Thu thập và làm sạch dữ liệu an toàn:} Theo dõi liên tục log xác thực và log truy cập web theo cơ chế chỉ đọc, tự động loại bỏ thông tin nhạy cảm ngay tại máy chủ và tối ưu hóa tần suất phân tích nhằm tránh xử lý trùng lặp.
+  \item \textbf{Phân loại sự cố có cấu trúc bằng LLM:} Tích hợp mô hình ngôn ngữ lớn từ xa có khả năng suy luận để nhận diện mối đe dọa, đánh giá mức độ nghiêm trọng, trích xuất chỉ dấu xâm nhập (IoC) và đề xuất biện pháp khắc phục. Đầu ra được kiểm định chặt chẽ theo lược đồ định sẵn và tuyệt đối không tự động thực thi trên hệ thống.
+  \item \textbf{Triển khai chuẩn hóa trên hạ tầng đám mây:} Xây dựng và vận hành hệ thống thực tế trên nền tảng AWS bằng phương pháp Hạ tầng dưới dạng mã (Infrastructure as Code), đảm bảo truy cập công khai bảo mật qua lớp phân phối biên, quản lý bí mật tập trung, sao lưu dữ liệu và kiểm soát chi phí.
+  \item \textbf{Giám sát và cảnh báo thời gian thực:} Cung cấp bảng điều khiển trực quan cập nhật luồng log và sự cố theo thời gian thực, tích hợp cảnh báo tự động cho các sự cố nghiêm trọng, đồng thời duy trì tính nhất quán giữa môi trường phát triển cục bộ và môi trường đám mây.
 \end{enumerate}
 
 %------------------------------------------------------------------------------
-\subsection{Phạm vi}
+\subsection{Phạm vi đề tài}
 
 \paragraph{Trong phạm vi.}
-Backend TypeScript (Node.js 22, Hono, Zod, SQLite), dashboard web tĩnh, chế độ LLM giả lập (mock) để chạy cục bộ,
-notebook Kaggle khởi chạy vLLM trên GPU T4 và mở Cloudflare Quick Tunnel, bộ kiểm thử tự động bằng Vitest.
+Hệ thống bao gồm dịch vụ thu thập log theo luồng và phân loại sự cố tích hợp giao diện web giám sát thời gian thực; kết nối dịch vụ LLM qua API (DeepSeek) làm nút suy luận chính cùng phương án mở rộng cho nút GPU tự vận hành; bộ cấu hình triển khai tự động trên AWS (mạng, máy chủ, lớp phân phối biên HTTPS, quản lý cấu hình bí mật, giám sát và sao lưu); kèm theo công cụ giả lập luồng log trực tiếp và bộ kiểm thử tự động phục vụ đánh giá hệ thống.
 
-\paragraph{Ngoài phạm vi (chưa hiện thực).}
-Đóng gói Docker/Docker Compose; triển khai thật lên máy ảo OCI (mới thiết kế và mô phỏng metadata);
-nhiều bản sao backend chạy song song; tự động chặn IP. Hệ thống chỉ \emph{đề xuất} biện pháp,
-không tự thực hiện biện pháp.
+\paragraph{Ngoài phạm vi.}
+Đề tài tập trung vào mô hình giám sát đơn nút (single-host) và không triển khai điều phối đa bản sao (multi-replica) hay thu thập tập trung từ nhiều máy chủ cùng lúc. Hệ thống chỉ dừng ở vai trò phát hiện, phân loại và \emph{đề xuất} biện pháp xử lý, không tự động thực thi hành động ngăn chặn (như tự động chặn IP). Các cơ chế bảo vệ biên nâng cao như tường lửa ứng dụng web (WAF) hoặc phân quyền đa người dùng cũng nằm ngoài phạm vi hiện thực.
 
 %------------------------------------------------------------------------------
 \subsection{Liên hệ với nội dung môn học}
 
-Bảng \ref{tab:course-map} liệt kê các chủ đề của môn Điện toán đám mây được vận dụng trong đề tài.
+Bảng~\ref{tab:course-map} tóm tắt các nhóm kiến thức trọng tâm của môn Điện toán đám mây được vận dụng trong quá trình thiết kế và triển khai hệ thống.
 
 \begin{table}[h!]
 \centering
-\caption{Chủ đề môn học được vận dụng trong Cloud Sentinel}
+\caption{Các chủ đề Điện toán đám mây được vận dụng trong Cloud Sentinel}
 \label{tab:course-map}
 \footnotesize
-\begin{tabularx}{\textwidth}{L{4.3cm} X}
+\begin{tabularx}{\textwidth}{L{4.5cm} X}
 \toprule
 \textbf{Chủ đề môn học} & \textbf{Vận dụng trong đề tài} \\
 \midrule
-Mô hình dịch vụ IaaS / PaaS & Máy ảo OCI (IaaS) chạy backend; Kaggle Notebook (dạng PaaS/notebook-as-a-service) cung cấp GPU theo phiên. \\
-Ảo hoá, máy ảo, metadata service & Backend đọc Instance Metadata Service (IMDSv2) của OCI để biết shape, instance ID, availability domain; có giá trị dự phòng khi chạy trên laptop. \\
-Kiến trúc và hạ tầng đám mây & Tách nút thu thập (CPU, rẻ, chạy liên tục) khỏi nút suy luận (GPU, đắt, chạy theo phiên). \\
-Mạng ảo, kết nối giữa các vùng & Cloudflare Quick Tunnel: kết nối outbound-only, không cần IP công khai hay mở cổng trên nút GPU. \\
-Lưu trữ đám mây & SQLite ở chế độ WAL làm kho lưu cục bộ; thảo luận phương án chuyển sang Block Volume / dịch vụ CSDL. \\
-Elasticity, FaaS & Nút GPU chỉ bật khi cần; thảo luận hướng scale-to-zero và serverless GPU ở chương \ref{sec:conclusion}. \\
-Data streaming & Đẩy sự cố tới trình duyệt qua SSE; đọc log theo cửa sổ trượt. \\
+Mô hình dịch vụ đám mây (IaaS \& Managed Services) & Kết hợp hạ tầng máy ảo (IaaS) để chạy tác nhân giám sát với các dịch vụ quản lý cho lưu trữ, giám sát, bảo mật và dịch vụ AI qua API. \\
+Ảo hóa và siêu dữ liệu (Metadata) & Khai thác dịch vụ siêu dữ liệu máy ảo đám mây để tự động thu thập thông tin định danh và tài nguyên hạ tầng phục vụ ngữ cảnh phân tích. \\
+Hạ tầng dưới dạng mã (IaC) & Tự động hóa việc khởi tạo, cấu hình và quản lý vòng đời toàn bộ tài nguyên đám mây một cách nhất quán và có thể tái lập. \\
+Mạng đám mây và bảo mật lớp biên & Cô lập máy chủ gốc khỏi truy cập trực tiếp từ Internet, cung cấp HTTPS qua mạng phân phối biên và quản trị không cần mở cổng SSH công khai. \\
+Xử lý luồng và lưu trữ dữ liệu & Thu thập log tăng dần theo thời gian thực, đẩy sự kiện trực tiếp tới trình duyệt, kết hợp lưu trữ cục bộ và sao lưu lên kho lưu trữ đối tượng đám mây. \\
+Vận hành và quản trị chi phí & Áp dụng phân quyền tối thiểu, quản lý khóa bí mật tập trung, thu thập log vận hành và thiết lập ngưỡng cảnh báo ngân sách. \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -87,9 +64,10 @@ Data streaming & Đẩy sự cố tới trình duyệt qua SSE; đọc log theo 
 %------------------------------------------------------------------------------
 \subsection{Cấu trúc báo cáo}
 
-Chương \ref{sec:background} trình bày cơ sở lý thuyết và công nghệ.
-Chương \ref{sec:requirements} phân tích yêu cầu.
-Chương \ref{sec:design} trình bày thiết kế kiến trúc.
-Chương \ref{sec:impl} mô tả hiện thực.
-Chương \ref{sec:eval} trình bày kiểm thử và đánh giá.
-Chương \ref{sec:conclusion} kết luận và nêu hướng phát triển.
+Phần còn lại của báo cáo được tổ chức như sau:
+Chương~\ref{sec:background} trình bày cơ sở lý thuyết và các công nghệ sử dụng.
+Chương~\ref{sec:requirements} phân tích yêu cầu chức năng và phi chức năng của hệ thống.
+Chương~\ref{sec:design} trình bày thiết kế kiến trúc phần mềm và hạ tầng đám mây.
+Chương~\ref{sec:impl} mô tả quá trình hiện thực và triển khai thực tế.
+Chương~\ref{sec:eval} trình bày kịch bản kiểm thử và đánh giá kết quả đạt được.
+Chương~\ref{sec:conclusion} tổng kết các đóng góp của đề tài và đề xuất hướng phát triển.
