@@ -20,14 +20,14 @@ Phương pháp đánh giá chia làm bốn nhóm: (1) kiểm thử tĩnh và ki�
 \subsubsection{Kiểm tra tĩnh và bộ kiểm thử tự động Vitest}
 Trước khi đóng gói, mã nguồn được kiểm tra kiểu tĩnh bằng trình biên dịch TypeScript (\code{tsc}), kiểm tra cú pháp tệp giao diện (\code{node --check}) và rà soát lỗ hổng thư viện phụ thuộc (\code{npm audit --omit=dev}), ghi nhận \textbf{0 lỗ hổng bảo mật}.
 
-Bộ kiểm thử tự động gồm 11 tệp với tổng cộng \textbf{108 kịch bản kiểm thử} thực thi trong khoảng 0,97\,giây (968\,ms), đạt tỷ lệ thành công \textbf{108/108 (100\%)} (Bảng~\ref{tab:unit-tests}). Kết quả xác nhận các cơ chế cốt lõi hoạt động chính xác: bộ đọc log chịu được dòng cắt cụt và xoay vòng tệp (log rotation); bộ làm sạch loại bỏ thành công token, cookie, khóa AWS và email; cơ chế \emph{single-flight} và mã băm SHA-256 ngăn chặn gọi trùng lặp LLM; lược đồ Zod từ chối nghiêm ngặt các phản hồi sai định dạng hoặc dư trường.
+Bộ kiểm thử tự động gồm 11 tệp với tổng cộng \textbf{108 kịch bản kiểm thử}, tổng thời gian thực thi các tệp khoảng 0,93\,giây (928\,ms), đạt tỷ lệ thành công \textbf{108/108 (100\%)} (Bảng~\ref{tab:unit-tests}). Kết quả xác nhận các cơ chế cốt lõi hoạt động chính xác: bộ đọc log chịu được dòng cắt cụt và xoay vòng tệp (log rotation); bộ làm sạch loại bỏ thành công token, cookie, khóa AWS và email; cơ chế \emph{single-flight} và mã băm SHA-256 ngăn chặn gọi trùng lặp LLM; lược đồ Zod từ chối nghiêm ngặt các phản hồi sai định dạng hoặc dư trường.
 
 \begin{table}[h!]
 \centering
 \caption{Tổng hợp kết quả bộ kiểm thử đơn vị và tích hợp với Vitest}
 \label{tab:unit-tests}
 \footnotesize
-\begin{tabularx}{\textwidth}{L{3.5cm} R{1.6cm} R{1.8cm} X}
+\begin{tabularx}{\textwidth}{L{3.7cm} R{1.6cm} R{1.8cm} X}
 \toprule
 \textbf{Tệp kiểm thử} & \textbf{Số ca} & \textbf{Thời gian} & \textbf{Phạm vi kiểm chứng} \\
 \midrule
@@ -54,7 +54,7 @@ Bản dựng hoàn chỉnh (\code{dist/index.js}) được khởi chạy ở ch�
   \item Các điểm cuối \code{/healthz} và \code{/readyz} phản hồi mã \code{200}; truy cập \code{/api/dashboard} khi chưa đăng nhập hoặc dùng sai token đều bị chặn với mã \code{401}.
   \item Đăng nhập hợp lệ cấp cookie phiên thành công; luồng SSE tại \code{/api/stream} gửi ngay sự kiện \code{connected} (81\,byte).
   \item Kích hoạt phân tích thủ công (\code{POST /api/triage/trigger}) hoàn tất trong 848\,ms (trong đó thời gian gọi mock model là 17\,ms), ghi nhận sự cố phân loại \code{BRUTE_FORCE} mức \code{HIGH} kèm IoC vào SQLite.
-  \item Gửi liên tiếp 12 yêu cầu đăng nhập sai kích hoạt cơ chế giới hạn tần suất: 7 yêu cầu đầu nhận mã \code{401} và 5 yêu cầu tiếp theo bị chặn với mã \code{429}.
+  \item Gửi liên tiếp 12 yêu cầu đăng nhập sai kích hoạt cơ chế giới hạn tần suất: 7 yêu cầu đầu nhận mã \code{401} và 5 yêu cầu tiếp theo bị chặn với mã \code{429}. Ngưỡng của ứng dụng là 10 lượt/phút, tính trên mọi yêu cầu \code{POST /api/session} trong cùng cửa sổ thời gian, kể cả các lượt đăng nhập ở những bước kiểm tra trước đó.
 \end{itemize}
 
 %------------------------------------------------------------------------------
@@ -82,12 +82,12 @@ Quét cổng trên Elastic IP & Đóng cổng 80, 443, 8501 & Cả ba cổng đ�
 \end{tabularx}
 \end{table}
 
-Về mặt an toàn vận hành, rà soát tĩnh toàn bộ mã nguồn \code{src/*.ts} xác nhận không tồn tại bất kỳ lời gọi thực thi tiến trình hệ thống nào (\code{child_process}, \code{execSync}, \code{spawn}, \code{eval}). Ở tầng mạng, việc đóng hoàn toàn các cổng trên Elastic IP và chỉ mở cổng 80 nội bộ cho dải IP định danh của CloudFront đảm bảo lớp biên CDN là điểm vào công khai duy nhất, kết hợp với giới hạn tần suất hai lớp (Nginx 10\,yêu cầu/phút và bộ đếm trong ứng dụng).
+Về mặt an toàn vận hành, rà soát tĩnh toàn bộ mã nguồn \code{src/*.ts} xác nhận không tồn tại bất kỳ lời gọi thực thi tiến trình hệ thống nào (\code{child_process}, \code{execSync}, \code{spawn}, \code{eval}). Ở tầng mạng, việc đóng hoàn toàn các cổng trên Elastic IP và chỉ cho phép dải IP định danh của CloudFront truy cập cổng 80 đảm bảo lớp biên CDN là điểm vào công khai duy nhất, kết hợp với giới hạn tần suất hai lớp (Nginx 10\,yêu cầu/phút và bộ đếm trong ứng dụng).
 
 %------------------------------------------------------------------------------
 \subsection{Đánh giá hiệu năng và chất lượng suy luận của DeepSeek API}
 
-Để kiểm chứng khả năng tích hợp thực tế với DeepSeek API (\code{https://api.deepseek.com/chat/completions}), hệ thống được thử nghiệm trực tiếp trên máy chủ EC2 bằng cách chèn một kịch bản tấn công đa giai đoạn vào nhật ký thật: ba lần đăng nhập SSH thất bại cho tài khoản \code{reason.test} từ địa chỉ \code{198.51.100.23}, nối tiếp bởi một truy vấn tiêm nhiễm SQL (\code{sqlmap} tới đường dẫn \code{/search?q=1' OR '1'='1}) từ cùng địa chỉ IP này.
+Để kiểm chứng khả năng tích hợp thực tế với DeepSeek API (\url{https://api.deepseek.com/chat/completions}), hệ thống được thử nghiệm trực tiếp trên máy chủ EC2 bằng cách chèn một kịch bản tấn công đa giai đoạn vào nhật ký thật: ba lần đăng nhập SSH thất bại cho tài khoản \code{reason.test} từ địa chỉ \code{198.51.100.23}, nối tiếp bởi một truy vấn tiêm nhiễm SQL (\code{sqlmap} tới đường dẫn \code{/search?q=1' OR '1'='1}) từ cùng địa chỉ IP này.
 
 Thử nghiệm được thực hiện dưới hai cấu hình suy luận của mô hình \code{deepseek-flash} để đối chiếu đánh đổi giữa độ trễ và chất lượng phân tích (Bảng~\ref{tab:deepseek-eval}).
 
@@ -101,17 +101,17 @@ Thử nghiệm được thực hiện dưới hai cấu hình suy luận của m
 \textbf{Cấu hình suy luận} & \textbf{Token suy luận} & \textbf{Độ trễ} & \textbf{Chất lượng phân tích ghi nhận} \\
 \midrule
 Tắt suy luận (\code{thinking: disabled}) & 0 & 1,35\,s & JSON hợp lệ; chỉ nhận diện được các lần đăng nhập SSH thất bại, bỏ sót mối liên hệ với truy vấn \code{sqlmap}. \\
-Bật suy luận mức cao (\code{effort: high}) & 34 & 6,07\,s & JSON hợp lệ; liên kết chéo được cả hai tệp log theo IP nguồn \code{198.51.100.23}, tóm tắt đầy đủ cả vét cạn SSH lẫn dò quét SQLi và trích xuất đủ IoC. \\
+Bật suy luận mức cao (\code{reasoning_effort: high}) & 34 & 6,07\,s & JSON hợp lệ; liên kết chéo được cả hai tệp log theo IP nguồn \code{198.51.100.23}, tóm tắt đầy đủ cả vét cạn SSH lẫn dò quét SQLi và trích xuất đủ IoC. \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
-Kết quả cho thấy việc bật chế độ suy luận (\code{thinking: enabled}, \code{effort: high}) không làm phá vỡ định dạng đầu ra \code{json\_object} của \code{deepseek-flash}, đồng thời nâng cao rõ rệt khả năng tổng hợp ngữ cảnh từ nhiều nguồn log khác nhau. Mức tăng độ trễ từ 1,35\,giây lên 6,07\,giây (6.065\,ms) hoàn toàn nằm trong ngưỡng an toàn so với chu kỳ giãn cách phân tích tối thiểu 30\,giây (\code{ANALYSIS\_MIN\_INTERVAL\_MS=30000}), không gây nghẽn hàng đợi xử lý.
+Kết quả cho thấy việc bật chế độ suy luận (\code{thinking: enabled}, \code{reasoning_effort: high}) không làm phá vỡ định dạng đầu ra \code{json_object} của \code{deepseek-flash}, đồng thời nâng cao rõ rệt khả năng tổng hợp ngữ cảnh từ nhiều nguồn log khác nhau. Mức tăng độ trễ từ 1,35\,giây lên 6,07\,giây (6.065\,ms) hoàn toàn nằm trong ngưỡng an toàn so với chu kỳ giãn cách phân tích tối thiểu 30\,giây (\code{ANALYSIS_MIN_INTERVAL_MS=30000}), không gây nghẽn hàng đợi xử lý.
 
 %------------------------------------------------------------------------------
 \subsection{Nhận xét và hạn chế còn tồn tại}
 
-Qua quá trình kiểm thử và vận hành thực tế, hệ thống đáp ứng đầy đủ các mục tiêu đề ra: kiến trúc tách rời hoạt động ổn định trên gói AWS Free Tier, luồng xử lý log đảm bảo tính chỉ đọc và ẩn danh thông tin nhạy cảm, cơ chế kiểm định lược đồ Zod loại bỏ rủi ro sai lệch cấu trúc từ LLM.
+Qua quá trình kiểm thử và vận hành thực tế, hệ thống đáp ứng cơ bản các mục tiêu đề ra: kiến trúc tách rời hoạt động ổn định trên gói AWS Free Tier, luồng xử lý log đảm bảo tính chỉ đọc và ẩn danh thông tin nhạy cảm, cơ chế kiểm định lược đồ Zod loại bỏ rủi ro sai lệch cấu trúc từ LLM.
 
 Bên cạnh các kết quả đạt được, đánh giá cũng chỉ ra một số hạn chế cần lưu ý trong phạm vi hiện tại:
 \begin{itemize}

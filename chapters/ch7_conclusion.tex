@@ -6,12 +6,12 @@
 %------------------------------------------------------------------------------
 \subsection{Kết quả đạt được}
 
-Đề tài đã thiết kế, hiện thực và triển khai hoàn chỉnh hệ thống \textbf{Cloud Sentinel} --- trợ lý phân loại sự cố bảo mật tự động từ nhật ký hệ thống, đáp ứng đầy đủ bốn mục tiêu đặt ra ban đầu:
+Đề tài đã thiết kế, hiện thực và triển khai hoàn chỉnh hệ thống \textbf{Cloud Sentinel} --- trợ lý phân loại sự cố bảo mật tự động từ nhật ký hệ thống, đáp ứng cơ bản bốn mục tiêu đặt ra ban đầu:
 
 \begin{enumerate}
   \item \textbf{Kiến trúc đám mây tách rời và triển khai thực tế bằng IaC:} Toàn bộ hạ tầng trên AWS (\code{ap-southeast-1}) được tự động hóa bằng Terraform trong giới hạn gói Free Tier. Hệ thống kết hợp mạng phân phối biên Amazon CloudFront (chấm dứt TLS và phân phối giao diện HTTPS) với máy chủ EC2 \code{t3.micro} được cô lập hoàn toàn khỏi truy cập trực tiếp từ Internet, quản trị không mở cổng SSH qua AWS SSM Session Manager và quản lý tập trung khóa bí mật qua SSM Parameter Store.
   \item \textbf{Đường ống thu thập log an toàn và tối ưu tài nguyên:} Tác nhân giám sát vận hành ở chế độ chỉ đọc dưới tài khoản không đặc quyền, tuyệt đối không sử dụng các API thực thi lệnh hệ điều hành. Dữ liệu log được ẩn danh hóa thông tin nhạy cảm ngay tại máy chủ, gom lô thích ứng theo ngưỡng dòng hoặc thời gian chờ, đồng thời áp dụng mã băm SHA-256 và cơ chế \emph{single-flight} để loại bỏ các lượt gọi LLM trùng lặp.
-  \item \textbf{Suy luận phân loại có cấu trúc với DeepSeek API:} Chuyển đổi thành công nút suy luận sang dịch vụ DeepSeek API (\code{deepseek-flash}) với chế độ suy luận mức cao (\code{thinking: enabled}, \code{effort: high}) và định dạng đầu ra \code{json_object}, kết hợp lớp kiểm định lược đồ Zod 4 nghiêm ngặt. Thực nghiệm cho thấy mô hình có khả năng liên kết chéo dữ liệu giữa log xác thực SSH và log truy cập web để trích xuất chỉ dấu xâm nhập (IoC) chính xác, giữ nguyên khả năng chuyển đổi linh hoạt sang mô hình giả lập cục bộ hoặc nút GPU tự vận hành.
+  \item \textbf{Suy luận phân loại có cấu trúc với DeepSeek API:} Chuyển đổi thành công nút suy luận sang dịch vụ DeepSeek API (\code{deepseek-flash}) với chế độ suy luận mức cao (\code{thinking: enabled}, \code{reasoning_effort: high}) và định dạng đầu ra \code{json_object}, kết hợp lớp kiểm định lược đồ Zod 4 nghiêm ngặt. Thực nghiệm cho thấy mô hình có khả năng liên kết chéo dữ liệu giữa log xác thực SSH và log truy cập web để trích xuất chỉ dấu xâm nhập (IoC) chính xác, giữ nguyên khả năng chuyển đổi linh hoạt sang mô hình giả lập cục bộ hoặc nút GPU tự vận hành.
   \item \textbf{Giám sát thời gian thực và kiểm chứng toàn diện:} Hoàn thiện bảng điều khiển web cập nhật luồng log và sự cố tức thời qua Server-Sent Events (SSE), tích hợp cảnh báo webhook cho sự cố nghiêm trọng, cùng bộ 108 kịch bản kiểm thử tự động (Vitest), 12 bước kiểm thử toàn trình cục bộ và 7 hạng mục kiểm tra triển khai thực tế trên CloudFront đều đạt kết quả tốt.
 \end{enumerate}
 
@@ -20,7 +20,7 @@
 
 Bên cạnh những kết quả đạt được, hệ thống vẫn còn một số hạn chế về quy mô và tự động hóa vận hành:
 \begin{itemize}
-  \item \textbf{Mô hình giám sát đơn nút:} Hệ thống hiện chỉ thu thập và lưu trữ sự cố cục bộ cho một máy chủ duy nhất bằng SQLite và khóa đồng bộ trong bộ nhớ, chưa hỗ trợ giám sát tập trung nhiều máy chủ vệ tinh hoặc chạy đa bản sao backend.
+  \item \textbf{Mô hình giám sát đơn nút:} Hệ thống hiện chỉ thu thập và lưu trữ sự cố cục bộ cho một máy chủ duy nhất bằng SQLite và khóa đồng bộ trong bộ nhớ, chưa hỗ trợ giám sát tập trung nhiều máy chủ vệ tinh hoặc chạy đa bản sao backend. Mỗi lượt phân tích chỉ gửi 50 dòng mới nhất, nên khi log vượt khoảng 1,67\,dòng/giây sẽ có phần không được mô hình phân tích (xem phần khả năng mở rộng ở Chương~\ref{sec:design}).
   \item \textbf{Chưa tự động hóa hoàn toàn tác vụ bảo trì:} Kịch bản sao lưu cơ sở dữ liệu lên Amazon S3 (\code{backup.sh}) và hàm dọn dẹp bản ghi quá hạn (\code{RETENTION_DAYS}) đã được xây dựng nhưng chưa lập lịch thực thi định kỳ; quy trình diễn tập khôi phục dữ liệu và xác nhận nhận email cảnh báo qua Amazon SNS chưa được kiểm chứng đầy đủ.
   \item \textbf{Phòng vệ lớp biên và phân quyền truy cập:} Điểm cuối CloudFront công khai hiện dựa vào mã xác thực vận hành duy nhất và giới hạn tần suất, chưa tích hợp tường lửa ứng dụng web (AWS WAF), danh sách cho phép IP hay phân quyền nhiều vai trò người dùng.
   \item \textbf{Khả năng truy vết lập luận và kiểm thử giao diện:} Chuỗi suy luận trung gian (\code{reasoning_content}) từ DeepSeek chưa được lưu trữ để người vận hành đối chiếu; giao diện mới chỉ hỗ trợ lọc trên 25 sự cố gần nhất và chưa có bộ kiểm thử tự động hóa thao tác trình duyệt cũng như kiểm thử chịu tải.

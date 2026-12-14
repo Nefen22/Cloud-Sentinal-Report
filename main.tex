@@ -1,3 +1,4 @@
+% !TEX program = xelatex
 \documentclass{article}
 % Biên dịch bằng XeLaTeX:  latexmk -xelatex main.tex
 %------------------------- packages -------------------------%
@@ -88,7 +89,12 @@
 \renewcommand{\headrulewidth}{0.3pt}
 \renewcommand{\footrulewidth}{0.3pt}
 %------------------------- section numbering -------------------------%
-\renewcommand*{\thesection}{\Roman{section}.}
+\renewcommand*{\thesection}{\Roman{section}}
+% dấu chấm chỉ in ở tiêu đề chương, không lọt vào \ref
+\makeatletter
+\renewcommand*{\@seccntformat}[1]{\csname the#1\endcsname\csname punct@#1\endcsname\quad}
+\newcommand*{\punct@section}{.}
+\makeatother
 \renewcommand*{\thesubsection}{\arabic{subsection}.}
 \renewcommand*{\thesubsubsection}{\arabic{subsection}.\arabic{subsubsection}.}
 %------------------------- code -------------------------%
@@ -145,6 +151,7 @@ KHOA KHOA HỌC VÀ KĨ THUẬT MÁY TÍNH \\
     \multicolumn{1}{l}{\textbf{\Large ĐIỆN TOÁN ĐÁM MÂY (CO3141)}}\\
     ~~\\
     \hline
+    ~\\
     \bf \Huge BÁO CÁO BÀI TẬP LỚN\\
     ~~\\
     \multicolumn{1}{l}{\textbf{\Large \underline{Đề tài:}}}\\
@@ -152,8 +159,6 @@ KHOA KHOA HỌC VÀ KĨ THUẬT MÁY TÍNH \\
     \Huge Cloud Sentinel: Hệ thống phân loại log\\
     \Huge bảo mật tự động với LLM từ xa\\
     ~~\\
-    \LARGE Autonomous Log Triage \& Security SRE Assistant\\
-    \LARGE with Remote GPU Inference\\\\
     \hline
     \end{tabular}
 \end{table}
@@ -163,9 +168,11 @@ KHOA KHOA HỌC VÀ KĨ THUẬT MÁY TÍNH \\
 \large
 \begin{tabular}{lrlc}
 \fontsize{12pt}{20pt}\selectfont
-\hspace{3 cm}   & Giảng viên hướng dẫn: & \textcolor{red}{PGS.TS Nguyễn Quang Hùng} & \\
-                & Sinh viên thực hiện:  & \textcolor{red}{Chu Minh Nguyên} & \textcolor{red}{[2312332]} \\
-                &   & \textcolor{red}{[Họ và tên]} & \textcolor{red}{[MSSV]} \\
+\hspace{3 cm}   & Giảng viên hướng dẫn: & PGS.TS Nguyễn Quang Hùng & \\
+                & Sinh viên thực hiện:  & Nguyễn Phú Thịnh & 2313293 \\
+                &   &   Chu Minh Nguyên  & 2312332 \\
+                &   &   Đặng Huyền Vũ   & 2313950 \\
+                &   &   Trần Quốc Nam   & 2312197 \\
 \end{tabular}
 \end{table}
 
@@ -177,28 +184,28 @@ KHOA KHOA HỌC VÀ KĨ THUẬT MÁY TÍNH \\
 
 \cleardoublepage
 %-------------------- member list --------------------%
-\begin{table}[H]
-\centering
-{\LARGE DANH SÁCH THÀNH VIÊN}\\
-~~\\
-\fontsize{12pt}{20pt}\selectfont
-\begin{tabular}{|c|c|c|M{0.4\linewidth}|c|}
-    \hline
-    STT & MSSV & Họ và tên & Nhiệm vụ & Mức độ \\
-    \hline\hline
-    1 & \textcolor{red}{[MSSV]} & \textcolor{red}{[Họ và tên]} & \textcolor{red}{[Nhiệm vụ]} & 100\% \\
-    \hline
-    2 & \textcolor{red}{2312332} & \textcolor{red}{Chu Minh Nguyên} & \textcolor{red}{Thiết kế kiến trúc} & 100\% \\
-    \hline
-\end{tabular}
-\end{table}
-\newpage
+% \begin{table}[H]
+% \centering
+% {\LARGE DANH SÁCH THÀNH VIÊN}\\
+% ~~\\
+% \fontsize{12pt}{20pt}\selectfont
+% \begin{tabular}{|c|c|c|M{0.4\linewidth}|c|}
+%     \hline
+%     STT & MSSV & Họ và tên & Nhiệm vụ & Mức độ \\
+%     \hline\hline
+%     1 & \textcolor{red}{[MSSV]} & \textcolor{red}{[Họ và tên]} & \textcolor{red}{[Nhiệm vụ]} & 100\% \\
+%     \hline
+%     2 & \textcolor{red}{2312332} & \textcolor{red}{Chu Minh Nguyên} & \textcolor{red}{Thiết kế kiến trúc} & 100\% \\
+%     \hline
+% \end{tabular}
+% \end{table}
+% \newpage
 %-------------------- contents --------------------%
 \tableofcontents
 \newpage
 \listoffigures
 \listoftables
-\lstlistoflistings
+%\lstlistoflistings  % bật lại khi có đoạn mã (ch5)
 \newpage
 
 \setstretch{1.3}
@@ -209,7 +216,7 @@ KHOA KHOA HỌC VÀ KĨ THUẬT MÁY TÍNH \\
 \input{chapters/ch4_design}
 %\input{chapters/ch5_implementation}
 \input{chapters/ch6_evaluation}
-\input{chapters/ch7_conclusion}
+\input{chapters/ch7_conclusion} 
 
 \newpage
 \input{references}

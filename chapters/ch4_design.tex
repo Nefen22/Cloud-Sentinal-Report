@@ -22,7 +22,7 @@ Luồng xử lý dữ liệu khép kín trong hệ thống gồm sáu bước ch
   \item \textbf{Chống trùng lặp và gắn ngữ cảnh:} Hệ thống tính mã băm SHA-256 của cửa sổ log để bỏ qua các lô đã phân tích, đồng thời thu thập chỉ số tài nguyên và siêu dữ liệu máy ảo qua AWS IMDSv2.
   \item \textbf{Suy luận phân loại từ xa:} Dữ liệu đã làm sạch được gửi tới DeepSeek API (\code{deepseek-flash}) với chế độ suy luận bật để đánh giá mức độ rủi ro và trích xuất chỉ dấu xâm nhập (IoC).
   \item \textbf{Kiểm định và lưu trữ:} Phản hồi JSON từ mô hình được kiểm tra nghiêm ngặt theo lược đồ Zod trước khi ghi vào cơ sở dữ liệu SQLite (chế độ WAL).
-  \item \textbf{Cập nhật và cảnh báo:} Sự cố mới được đẩy tức thời tới trình duyệt thông qua Server-Sent Events (SSE) và gửi cảnh báo tự động khi mức độ đạt \code{HIGH} hoặc \code{CRITICAL}.
+  \item \textbf{Cập nhật và cảnh báo:} Sự cố mới được đẩy tức thời tới trình duyệt thông qua Server-Sent Events (SSE) và gửi cảnh báo tự động qua webhook Discord/Slack khi mức độ đạt \code{HIGH} hoặc \code{CRITICAL}.
 \end{enumerate}
 
 %------------------------------------------------------------------------------
@@ -41,8 +41,8 @@ Hạ tầng đám mây được triển khai tại vùng \code{ap-southeast-1} (
 \midrule
 Mạng ảo (VPC) & Mạng riêng \code{10.42.0.0/16} với một Public Subnet \code{10.42.1.0/24} chứa máy chủ giám sát. \\
 Lớp biên CloudFront & Chấm dứt kết nối HTTPS công khai bằng chứng chỉ mặc định \code{*.cloudfront.net}, tự động chuyển hướng HTTP sang HTTPS và tắt bộ nhớ đệm (\code{Managed-CachingDisabled}) để truyền luồng SSE không bị trễ. \\
-Nhóm bảo mật (Security Group) & Chỉ mở cổng \code{80} cho dải IP định danh của CloudFront (\code{com.amazonaws.global.cloudfront.origin-facing}). Khóa hoàn toàn truy cập trực tiếp từ Internet tới địa chỉ IP công khai của EC2 trên các cổng \code{80}, \code{443} và \code{8501}. \\
-Máy chủ tính toán (EC2) & Máy ảo \code{t3.micro} chạy Ubuntu 24.04 LTS. Nginx lắng nghe nội bộ cổng \code{80} làm reverse proxy chuyển tiếp về backend tại \code{127.0.0.1:8501}, đồng thời ghi nhận log truy cập web thực tế. \\
+Nhóm bảo mật (Security Group) & Chỉ mở cổng \code{80} cho dải IP định danh của CloudFront (\path{com.amazonaws.global.cloudfront.origin-facing}). Khóa hoàn toàn truy cập trực tiếp từ Internet tới địa chỉ IP công khai của EC2 trên các cổng \code{80}, \code{443} và \code{8501}. \\
+Máy chủ tính toán (EC2) & Máy ảo \code{t3.micro} chạy Ubuntu 24.04 LTS. Nginx lắng nghe cổng \code{80} (chỉ nhận lưu lượng từ CloudFront) làm reverse proxy chuyển tiếp về backend tại \code{127.0.0.1:8501}, đồng thời ghi nhận log truy cập web thực tế. \\
 Quản trị không mở cổng & Quản trị viên kết nối tới \code{127.0.0.1:8501} thông qua đường hầm chuyển tiếp cổng của AWS SSM Session Manager thay vì mở cổng SSH (\code{22}) ra Internet. \\
 Quản lý bí mật \& IAM & Khóa API DeepSeek và mã xác thực vận hành lưu mã hóa tại SSM Parameter Store, được nạp lúc khởi động thông qua quyền tối thiểu từ IAM Instance Profile. \\
 Sao lưu, giám sát \& ngân sách & Sao lưu SQLite lên Amazon S3 (bucket riêng tư); đẩy log vận hành đã làm sạch lên CloudWatch Logs; kích hoạt CloudWatch Alarms gửi email cảnh báo qua Amazon SNS và thiết lập ngưỡng chi phí bằng AWS Budgets. \\
@@ -57,7 +57,7 @@ Backend được tổ chức theo kiến trúc mô-đun hướng chức năng tr
 
 \subsubsection{Mô-đun thu thập tăng dần và làm sạch log}
 \begin{itemize}
-  \item \textbf{Đọc tăng dần (Incremental Tailer):} Tiến trình theo dõi \code{/var/log/auth.log} và \code{/var/log/nginx/access.log} với chu kỳ quét 1\,giây (\code{LOG_READ_INTERVAL_MS=1000}), khởi điểm từ cuối tệp (\code{LOG_START_AT=end}) và tự động đặt lại con trỏ khi tệp bị xoay vòng (log rotation) hoặc cắt ngắn.
+  \item \textbf{Đọc tăng dần (Incremental Tailer):} Tiến trình theo dõi \path{/var/log/auth.log} và \path{/var/log/nginx/access.log} với chu kỳ quét 1\,giây (\code{LOG_READ_INTERVAL_MS=1000}), khởi điểm từ cuối tệp (\code{LOG_START_AT=end}) và tự động đặt lại con trỏ khi tệp bị xoay vòng (log rotation) hoặc cắt ngắn.
   \item \textbf{Bộ lọc làm sạch (Sanitizer):} Áp dụng tập biểu thức chính quy để che giấu token xác thực (\code{Bearer}, \code{Basic}), cookie phiên, mật khẩu, chuỗi JWT, khóa truy cập AWS, khóa riêng tư và địa chỉ email. Địa chỉ IP nguồn được giữ nguyên làm chỉ dấu phục vụ điều tra sự cố.
   \item \textbf{Hàng đợi gom lô (Batch Queue):} Các dòng sau khi làm sạch được lưu vào bộ đệm vòng 300 dòng để hiển thị trực tiếp và đưa vào hàng đợi phân tích. Một lô được kích hoạt gửi đi khi đạt 40 dòng (\code{BATCH_MAX_LINES=40}) hoặc sau tối đa 10\,giây chờ (\code{BATCH_MAX_WAIT_MS=10000}), đồng thời tuân thủ khoảng cách tối thiểu 30\,giây giữa hai lần gọi LLM (\code{ANALYSIS_MIN_INTERVAL_MS=30000}) nhằm kiểm soát chi phí API. Nếu gọi LLM thất bại, lô dữ liệu được hoàn trả về hàng đợi để thử lại.
 \end{itemize}
@@ -71,7 +71,7 @@ Backend được tổ chức theo kiến trúc mô-đun hướng chức năng tr
 
 \subsubsection{Mô-đun giao tiếp LLM và kiểm định đầu ra}
 \begin{itemize}
-  \item \textbf{Giao thức gọi DeepSeek API:} Gửi yêu cầu \code{POST} tới \code{https://api.deepseek.com/chat/completions} với mô hình \code{deepseek-flash}, bật chế độ suy luận mức cao (\code{thinking: enabled}, \code{reasoning_effort: high}, giới hạn 2048 token) và chế độ xuất JSON (\code{response_format:{"type": "json_object"}}). Client tự động thử lại tối đa 2 lần với thời gian chờ tăng dần (backoff) khi gặp lỗi mạng, timeout, mã HTTP 429/5xx hoặc nội dung JSON rỗng.
+  \item \textbf{Giao thức gọi DeepSeek API:} Gửi yêu cầu \code{POST} tới \code{https://api.deepseek.com/chat/completions} với mô hình \code{deepseek-flash}, bật suy luận mức cao (\code{thinking: enabled}, \code{reasoning_effort: high}, giới hạn 2048 token) và chế độ xuất JSON (\code{response_format:{"type": "json_object"}}). Client tự động thử lại tối đa 2 lần với thời gian chờ tăng dần (backoff) khi gặp lỗi mạng, timeout, mã HTTP 429/5xx hoặc nội dung JSON rỗng.
   \item \textbf{Kiểm định lược đồ chặt chẽ:} Toàn bộ phản hồi được phân tích cú pháp (loại bỏ khung Markdown nếu có) và kiểm định qua \code{TriageEvaluationSchema} (Zod 4). Hệ thống chỉ chấp nhận các nhãn phân loại hợp lệ (\code{BRUTE_FORCE}, \code{PROBE_SCAN}, \code{AUTH_FAILURE}, \code{BENIGN}), mức độ nghiêm trọng (\code{LOW}, \code{MEDIUM}, \code{HIGH}, \code{CRITICAL}), danh sách tối đa 100 IoC và tối đa 20 khuyến nghị khắc phục; mọi trường dư thừa đều bị từ chối.
 \end{itemize}
 
@@ -133,7 +133,7 @@ Giao diện quản trị của Cloud Sentinel được xây dựng dưới dạn
 
 \begin{figure}[h!]
   \centering
-  \includegraphics[width=0.92\textwidth]{report-cloud/images/02-dashboard.png}
+  \includegraphics[width=0.92\textwidth]{02-dashboard.png}
   \caption{Giao diện bảng điều khiển giám sát thời gian thực của Cloud Sentinel}
   \label{fig:dashboard-ui}
 \end{figure}
@@ -153,5 +153,78 @@ Toàn bộ chức năng giám sát và điều khiển được tổ chức thà
     \item \emph{Live log stream:} Bảng điều khiển hiển thị trực tiếp các dòng log đã làm sạch qua kênh SSE (\code{/api/logs/stream}), tích hợp bộ lọc nguồn (\code{All sources}, \code{auth}, \code{access}), bộ đếm dòng và các nút điều khiển \code{Auto-scroll}, \code{Pause display}, \code{Clear}.
     \item \emph{Incident timeline:} Danh sách tối đa 25 sự cố mới nhất cập nhật tức thời qua SSE (\code{/api/stream}), hiển thị nhãn mức độ nghiêm trọng, nhóm mối đe dọa, mã sự cố, thời gian, độ trễ suy luận, đoạn tóm tắt, các chỉ dấu xâm nhập (IoC), khuyến nghị khắc phục và mục mở rộng xem lại nội dung log đã làm sạch.
   \end{itemize}
-  \item \textbf{Bảng điều tra chỉ dấu xâm nhập (Forensics):} Tổng hợp phẳng toàn bộ các IoC trích xuất từ các sự cố (thời gian, mức độ, phân loại, địa chỉ IP nguồn, tài khoản đích, đường dẫn truy vấn và mã sự cố liên kết), đi kèm ô tìm kiếm từ khóa và bộ lọc theo mức độ nghiêm trọng để truy vết nhanh nguồn tấn công.
+  \item \textbf{Bảng điều tra chỉ dấu xâm nhập (Forensics):} Tổng hợp phẳng các IoC trích xuất từ 25 sự cố gần nhất (thời gian, mức độ, phân loại, địa chỉ IP nguồn, tài khoản đích, đường dẫn truy vấn và mã sự cố liên kết), đi kèm ô tìm kiếm từ khóa và bộ lọc theo mức độ nghiêm trọng để truy vết nhanh nguồn tấn công.
 \end{itemize}
+
+%------------------------------------------------------------------------------
+\subsection{Khả năng mở rộng và ước tính dung lượng lưu trữ}
+\label{sec:scaling}
+
+\subsubsection{Năng lực xử lý của một nút}
+Tốc độ đọc log không phải là điểm nghẽn: mỗi chu kỳ 1\,giây, bộ đọc nạp được tối đa 1\,MiB trên mỗi tệp (việc đọc tạm dừng trong lúc chờ LLM rồi đọc bù ở chu kỳ sau). Giới hạn thực tế nằm ở bước suy luận. Với cấu hình mặc định, mỗi lượt gọi LLM chỉ gửi tối đa 50 dòng mới nhất (\code{SLIDING_WINDOW_LINES=50}) và hai lượt cách nhau ít nhất 30\,giây, do đó:
+\[
+  \text{Năng lực phân tích} = \frac{50\ \text{dòng}}{30\ \text{giây}} \approx 1{,}67\ \text{dòng/giây} \approx 144.000\ \text{dòng/ngày},
+\]
+tương ứng tối đa $86.400 / 30 = 2.880$ lượt gọi LLM tự động mỗi ngày. Đây là cận trên, đạt được khi độ trễ LLM nhỏ hơn 30\,giây. Khi log đến nhanh hơn mức này (ví dụ tấn công vét cạn cường độ cao), các dòng cũ trong chu kỳ vẫn được đọc nhưng không được gửi tới mô hình. Chẳng hạn ở mức 10\,dòng/giây, mỗi chu kỳ 30\,giây phát sinh 300 dòng nhưng chỉ 50 dòng (khoảng 17\%) được phân tích.
+
+\subsubsection{Phương án mở rộng}
+\begin{table}[h!]
+\centering
+\caption{Các phương án mở rộng theo từng mức tải}
+\label{tab:scaling}
+\footnotesize
+\begin{tabularx}{\textwidth}{L{3.6cm} X L{4.4cm}}
+\toprule
+\textbf{Phương án} & \textbf{Cách thực hiện} & \textbf{Đánh đổi} \\
+\midrule
+Điều chỉnh cấu hình & Tăng \code{SLIDING_WINDOW_LINES} (tối đa 500, kèm \code{LIVE_LOG_LINES} không nhỏ hơn cửa sổ vì bộ đệm mặc định chỉ giữ 300 dòng) hoặc giảm \code{ANALYSIS_MIN_INTERVAL_MS}. Cửa sổ 500 dòng mỗi 30\,giây xử lý được khoảng 16,7\,dòng/giây. & Tăng số token mỗi lượt hoặc số lượt gọi, kéo theo chi phí API và độ trễ. \\
+Lọc và gộp trước khi gọi LLM & Gộp các dòng giống nhau theo IP và mẫu (ví dụ đếm số lần \code{Failed password}), chỉ gửi bản tóm lược. & Phải hiện thực thêm bộ tiền xử lý; có thể mất chi tiết. \\
+Mở rộng dọc (vertical) & Đổi biến Terraform \code{instance_type} từ \code{t3.micro} sang máy lớn hơn. & Tăng chi phí; không nâng được giới hạn do chu kỳ gọi LLM. \\
+Mở rộng ngang (horizontal) & Agent trên nhiều máy gửi log vào Amazon SQS, nhiều worker gọi LLM song song, lưu vào Amazon RDS. & Phải bỏ các trạng thái cục bộ: SQLite, khóa single-flight, bộ giới hạn tần suất và event bus trong bộ nhớ. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsubsection{Ước tính dung lượng log}
+Kích thước trung bình một dòng được đo trên bộ log mô phỏng trong kho mã (23.949 dòng, 2{,}45\,MB, tính theo kiểu xuống dòng LF của Linux) là khoảng \textbf{102\,byte/dòng}. Dung lượng log thô được tính bằng:
+\[
+  S_{\text{ngày}} = r \times 86.400 \times 102\ \text{byte},
+\]
+với $r$ là số dòng mỗi giây. Ba mức tải trong Bảng~\ref{tab:log-volume} là \emph{giả định} để minh họa, không phải số đo trên máy chủ thật.
+
+\begin{table}[h!]
+\centering
+\caption{Ước tính dung lượng log thô theo mức tải giả định}
+\label{tab:log-volume}
+\footnotesize
+\begin{tabularx}{\textwidth}{X R{2.3cm} R{2.3cm} R{2.3cm} R{2.6cm}}
+\toprule
+\textbf{Kịch bản} & \textbf{Dòng/giây} & \textbf{Mỗi ngày} & \textbf{30 ngày} & \textbf{Được phân tích} \\
+\midrule
+Tải thấp & 0,1 & 0,88\,MB & 26\,MB & toàn bộ \\
+Tải trung bình & 1 & 8,8\,MB & 264\,MB & toàn bộ \\
+Bị tấn công liên tục & 10 & 88\,MB & 2,64\,GB & khoảng 17\% \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsubsection{Dung lượng lưu trữ của hệ thống}
+Cloud Sentinel không sao chép toàn bộ log vào cơ sở dữ liệu mà chỉ lưu mỗi sự cố kèm cửa sổ log đã phân tích. Giả định mỗi bản ghi khoảng 7\,KB (50 dòng $\times$ 102\,byte, cộng tóm tắt, IoC và khuyến nghị), trường hợp xấu nhất 2.880 bản ghi/ngày cho kết quả như Bảng~\ref{tab:storage}. Các số này chưa tính chỉ mục và tệp WAL.
+
+\begin{table}[h!]
+\centering
+\caption{Ước tính dung lượng lưu trữ trong trường hợp xấu nhất}
+\label{tab:storage}
+\footnotesize
+\begin{tabularx}{\textwidth}{L{3.6cm} L{4.4cm} X}
+\toprule
+\textbf{Kho lưu trữ} & \textbf{Thời hạn giữ} & \textbf{Dung lượng ước tính} \\
+\midrule
+SQLite trên EBS (20\,GB) & 30 ngày (\code{RETENTION_DAYS}) nếu lịch dọn dẹp được bật & Khoảng 20\,MB/ngày, ổn định quanh 0,6\,GB. Nếu không dọn dẹp: khoảng 7,4\,GB sau một năm. \\
+Bản sao lưu trên S3 & 14 ngày (lifecycle) & Khoảng 8,5\,GB khi sao lưu đầy đủ mỗi ngày một cơ sở dữ liệu 0,6\,GB không nén. \\
+CloudWatch Logs & 14 ngày & Khoảng 1,2\,MB/ngày (hai dòng log vận hành cho mỗi lượt phân tích, khoảng 200\,byte/dòng), tổng khoảng 16\,MB. Chưa tính log yêu cầu HTTP. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Hàm dọn dẹp dữ liệu cũ đã có trong mã nhưng chưa được lập lịch chạy, nên đây là việc cần làm trước khi vận hành dài hạn để tránh đầy ổ đĩa và tăng chi phí sao lưu.

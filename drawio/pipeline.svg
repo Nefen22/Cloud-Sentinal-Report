@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="460" viewBox="0 0 1120 460">
+<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#374151"/></marker></defs>
+<rect width="100%" height="100%" fill="#ffffff"/>
+<rect x="10" y="10" width="1100" height="440" rx="8" fill="#eef7ec" stroke="#82b366" stroke-width="1.5"/>
+<text x="20" y="24.0" font-family="Helvetica" font-size="13" font-weight="bold" font-style="normal" fill="#333333" text-anchor="start" dominant-baseline="central">Backend Cloud Sentinel (một tiến trình Node.js)</text>
+<rect x="20" y="50" width="180" height="66" rx="8" fill="#eeeeee" stroke="#666666" stroke-width="1.5"/>
+<text x="110" y="75.5" font-family="Helvetica" font-size="12" font-weight="normal" font-style="normal" fill="#1f2937" text-anchor="middle" dominant-baseline="central">auth.log + access.log</text><text x="110" y="90.5" font-family="Helvetica" font-size="10" font-weight="normal" font-style="normal" fill="#555555" text-anchor="middle" dominant-baseline="central">chỉ đọc</text>
+<rect x="245" y="50" width="180" height="66" rx="8" fill="#e8e0ff" stroke="#8b5cf6" stroke-width="1.5"/>
+<text x="335" y="68.0" font-family="Helvetica" font-size="12" font-weight="normal" font-style="normal" fill="#1f2937" text-anchor="middle" dominant-baseline="central">Incremental tailer</text><text x="335" y="83.0" font-family="Helvetica" font-size="10" font-weight="normal" font-style="normal" fill="#555555" text-anchor="middle" dominant-baseline="central">offset byte, xử lý xoay log</text><text x="335" y="98.0" font-family="Helvetica" font-size="10" font-weight="normal" font-style="normal" fill="#555555" text-anchor="middle" dominant-baseline="central">đọc mỗi 1 s</text>
+<rect x="470" y="50" width="180" height="66" rx="8" fill="#e8e0ff" stroke="#8b5cf6" stroke-width="1.5"/>
+<text x="560" y="75.5" font-family="Helvetica" font-size="12" font-weight="normal" font-style="normal" fill="#1f2937" text-anchor="middle" dominant-baseline="central">Sanitizer</text><text x="560" y="90.5" font-family="Helvetica" font-size="10" font-weight="normal" font-style="normal" fill="#555555" text-anchor="middle" dominant-baseline="central">xoá bí mật, giữ IP nguồn</text>
+<rect x="695" y="50" width="180" height="66" rx="8" fill="#e8e0ff" stroke="#8b5cf6" stroke-width="1.5"/>
+<text x="785" y="68.0" font-family="Helvetica" font-size="12" font-weight="normal" font-style="normal" fill="#1f2937" text-anchor="middle" dominant-baseline="central">Batcher</text><text x="785" y="83.0" font-family="Helvetica" font-size="10" font-weight="normal" font-style="normal" fill="#555555" text-anchor="middle" dominant-baseline="central">40 dòng hoặc 10 s</text><text x="785" y="98.0" font-family="Helvetica" font-size="10" font-weight="normal" font-style="normal" fill="#555555" text-anchor="middle" dominant-baseline="central">cách lần trước ≥ 30 s</text>
+<rect x="920" y="50" width="180" height="66" rx="8" fill="#d7f5ec" stroke="#12b886" stroke-width="1.5"/>
+<text x="1010" y="75.5" font-family="Helvetica" font-size="12" font-weight="normal" font-style="normal" fill="#1f2937" text-anchor="middle" dominant-baseline="central">Cửa sổ 50 dòng</text><text x="1010" y="90.5" font-family="Helvetica" font-size="10" font-weight="normal" font-style="normal" fill="#555555" text-anchor="middle" dominant-baseline="central">+ băm SHA-256</text>
+<rect x="920" y="200" width="180" height="66" rx="8" fill="#e8e0ff" stroke="#8b5cf6" stroke-width="1.5"/>
+<text x="1010" y="218.0" font-family="Helvetica" font-size="12" font-weight="bold" font-style="normal" fill="#1f2937" text-anchor="middle" dominant-baseline="central">Triage service</text><text x="1010" y="233.0" font-family="Helvetica" font-size="10" font-weight="normal" font-style="normal" fill="#555555" text-anchor="middle" dominant-baseline="central">single-flight</text><text x="1010" y="248.0" font-family="Helvetica" font-size="10" font-weight="normal" font-style="normal" fill="#555555" text-anchor="middle" dominant-baseline="central">bỏ qua nếu băm đã có</text>
+<rect x="695" y="200" width="180" height="66" rx="8" fill="#e8e0ff" stroke="#8b5cf6" stroke-width="1.5"/>
+<text x="785" y="218.0" font-family="Helvetica" font-size="12" font-weight="normal" font-style="normal" fill="#1f2937" text-anchor="middle" dominant-baseline="central">LLM client</text><text x="785" y="233.0" font-family="Helvetica" font-size="10" font-weight="normal" font-style="normal" fill="#555555" text-anchor="middle" dominant-baseline="central">retry + backoff, timeout</text><text x="785" y="248.0" font-family="Helvetica" font-size="10" font-weight="normal" font-style="normal" fill="#555555" text-anchor="middle" dominant-baseline="central">json_schema / json_object</text>
+<rect x="470" y="200" width="180" height="66" rx="33" fill="#f8cecc" stroke="#b85450" stroke-width="1.5"/>
+<text x="560" y="225.5" font-family="Helvetica" font-size="12" font-weight="normal" font-style="normal" fill="#1f2937" text-anchor="middle" dominant-baseline="central">DeepSeek API</text><text x="560" y="240.5" font-family="Helvetica" font-size="10" font-weight="normal" font-style="normal" fill="#555555" text-anchor="middle" dominant-baseline="central">hoặc mock / vLLM</text>
+<rect x="245" y="200" width="180" height="66" rx="8" fill="#d3f9d8" stroke="#40c057" stroke-width="1.5"/>
+<text x="335" y="225.5" font-family="Helvetica" font-size="12" font-weight="normal" font-style="normal" fill="#1f2937" text-anchor="middle" dominant-baseline="central">Kiểm tra Zod</text><text x="335" y="240.5" font-family="Helvetica" font-size="10" font-weight="normal" font-style="normal" fill="#555555" text-anchor="middle" dominant-baseline="central">lược đồ chặt, .strict()</text>
+<path d="M20,209 L20,257 A90,9 0 0 0 200,257 L200,209 A90,9 0 0 0 20,209 Z" fill="#e1d5e7" stroke="#9673a6" stroke-width="1.5"/>
+<path d="M20,209 A90,9 0 0 0 200,209" fill="none" stroke="#9673a6" stroke-width="1.5"/>
+<text x="110" y="230.5" font-family="Helvetica" font-size="12" font-weight="normal" font-style="normal" fill="#1f2937" text-anchor="middle" dominant-baseline="central">SQLite WAL</text><text x="110" y="245.5" font-family="Helvetica" font-size="10" font-weight="normal" font-style="normal" fill="#555555" text-anchor="middle" dominant-baseline="central">bảng incidents</text>
+<rect x="20" y="350" width="180" height="66" rx="8" fill="#d7f5ec" stroke="#12b886" stroke-width="1.5"/>
+<text x="110" y="375.5" font-family="Helvetica" font-size="12" font-weight="normal" font-style="normal" fill="#1f2937" text-anchor="middle" dominant-baseline="central">SSE /api/stream</text><text x="110" y="390.5" font-family="Helvetica" font-size="10" font-weight="normal" font-style="normal" fill="#555555" text-anchor="middle" dominant-baseline="central">new_incident</text>
+<rect x="245" y="350" width="180" height="66" rx="8" fill="#dae8fc" stroke="#6c8ebf" stroke-width="1.5"/>
+<text x="335" y="375.5" font-family="Helvetica" font-size="12" font-weight="bold" font-style="normal" fill="#1f2937" text-anchor="middle" dominant-baseline="central">Dashboard</text><text x="335" y="390.5" font-family="Helvetica" font-size="10" font-weight="normal" font-style="normal" fill="#555555" text-anchor="middle" dominant-baseline="central">HTML/CSS/JS tĩnh</text>
+<rect x="695" y="350" width="180" height="66" rx="8" fill="#d7f5ec" stroke="#12b886" stroke-width="1.5"/>
+<text x="785" y="375.5" font-family="Helvetica" font-size="12" font-weight="normal" font-style="normal" fill="#1f2937" text-anchor="middle" dominant-baseline="central">Bộ đệm 300 dòng</text><text x="785" y="390.5" font-family="Helvetica" font-size="10" font-weight="normal" font-style="normal" fill="#555555" text-anchor="middle" dominant-baseline="central">SSE /api/logs/stream</text>
+<rect x="920" y="350" width="180" height="66" rx="8" fill="#f8cecc" stroke="#b85450" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="1010" y="375.5" font-family="Helvetica" font-size="12" font-weight="normal" font-style="normal" fill="#1f2937" text-anchor="middle" dominant-baseline="central">Webhook</text><text x="1010" y="390.5" font-family="Helvetica" font-size="10" font-weight="normal" font-style="normal" fill="#555555" text-anchor="middle" dominant-baseline="central">Discord / Slack</text>
+<path d="M200,83 L245,83" fill="none" stroke="#374151" stroke-width="1.5" marker-end="url(#arr)"/>
+<path d="M425,83 L470,83" fill="none" stroke="#374151" stroke-width="1.5" marker-end="url(#arr)"/>
+<path d="M650,83 L695,83" fill="none" stroke="#374151" stroke-width="1.5" marker-end="url(#arr)"/>
+<path d="M875,83 L920,83" fill="none" stroke="#374151" stroke-width="1.5" marker-end="url(#arr)"/>
+<path d="M1010,116 L1010,200" fill="none" stroke="#374151" stroke-width="1.5" marker-end="url(#arr)"/>
+<path d="M920,233 L875,233" fill="none" stroke="#374151" stroke-width="1.5" marker-end="url(#arr)"/>
+<path d="M695,233 L650,233" fill="none" stroke="#374151" stroke-width="1.5" marker-start="url(#arr)" marker-end="url(#arr)"/>
+<rect x="652.0" y="215.8" width="32.0" height="14.5" fill="#ffffff" fill-opacity="0.9"/>
+<text x="668" y="223.0" font-family="Helvetica" font-size="10" font-weight="normal" font-style="normal" fill="#374151" text-anchor="middle" dominant-baseline="central">HTTPS</text>
+<path d="M470,233 L425,233" fill="none" stroke="#374151" stroke-width="1.5" marker-end="url(#arr)"/>
+<rect x="434.1" y="215.8" width="26.8" height="14.5" fill="#ffffff" fill-opacity="0.9"/>
+<text x="447.5" y="223.0" font-family="Helvetica" font-size="10" font-weight="normal" font-style="normal" fill="#374151" text-anchor="middle" dominant-baseline="central">JSON</text>
+<path d="M245,233 L200,233" fill="none" stroke="#374151" stroke-width="1.5" marker-end="url(#arr)"/>
+<rect x="203.9" y="215.8" width="37.2" height="14.5" fill="#ffffff" fill-opacity="0.9"/>
+<text x="222.5" y="223.0" font-family="Helvetica" font-size="10" font-weight="normal" font-style="normal" fill="#374151" text-anchor="middle" dominant-baseline="central">hợp lệ</text>
+<path d="M110,266 L110,350" fill="none" stroke="#374151" stroke-width="1.5" marker-end="url(#arr)"/>
+<path d="M200,383 L245,383" fill="none" stroke="#374151" stroke-width="1.5" marker-end="url(#arr)"/>
+<path d="M560,116 L560,150 L689,150 L689,383 L695,383" fill="none" stroke="#374151" stroke-width="1.5" marker-end="url(#arr)"/>
+<rect x="569.8" y="133.8" width="89.2" height="14.5" fill="#ffffff" fill-opacity="0.9"/>
+<text x="614.44" y="141.0" font-family="Helvetica" font-size="10" font-weight="normal" font-style="normal" fill="#374151" text-anchor="middle" dominant-baseline="central">dòng đã làm sạch</text>
+<path d="M785,416 L785,436 L335,436 L335,416" fill="none" stroke="#374151" stroke-width="1.5" marker-end="url(#arr)"/>
+<rect x="523.2" y="419.8" width="73.6" height="14.5" fill="#ffffff" fill-opacity="0.9"/>
+<text x="560" y="427.0" font-family="Helvetica" font-size="10" font-weight="normal" font-style="normal" fill="#374151" text-anchor="middle" dominant-baseline="central">log trực tiếp</text>
+<path d="M1010,266 L1010,350" fill="none" stroke="#374151" stroke-width="1.5" stroke-dasharray="6 4" marker-end="url(#arr)"/>
+<rect x="1020.0" y="300.8" width="84.0" height="14.5" fill="#ffffff" fill-opacity="0.9"/>
+<text x="1062" y="308.0" font-family="Helvetica" font-size="10" font-weight="normal" font-style="normal" fill="#374151" text-anchor="middle" dominant-baseline="central">HIGH / CRITICAL</text>
+</svg>

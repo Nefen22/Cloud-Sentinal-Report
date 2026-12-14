@@ -21,7 +21,6 @@ Trong thực tế triển khai trên AWS và tích hợp AI, hệ thống vận 
 \subsubsection{Instance Metadata Service phiên bản 2 (IMDSv2)}
 
 Mỗi máy ảo chạy trên đám mây công cộng đều có thể truy vấn thông tin định danh của chính nó (instance ID, loại máy ảo, vùng sẵn sàng) thông qua địa chỉ link-local nội bộ \code{169.254.169.254}. Trên AWS, Instance Metadata Service phiên bản 2 (IMDSv2) \cite{awsimds} áp dụng cơ chế hướng phiên (\emph{session-oriented}): tiến trình trên máy ảo phải gửi một yêu cầu \code{PUT} tới \code{/latest/api/token} kèm header thời hạn sống (TTL) để nhận mã phiên tạm thời, sau đó đính kèm header \code{X-aws-ec2-metadata-token} trong các yêu cầu \code{GET} tiếp theo.
-
 Cơ chế hai bước này khắc phục lỗ hổng Server-Side Request Forgery (SSRF) phổ biến ở phiên bản IMDSv1, do các yêu cầu bị điều hướng từ tầng ứng dụng web thông thường khó có thể thực hiện phương thức \code{PUT} và gán header tùy chỉnh. Cloud Sentinel gọi IMDSv2 với thời gian chờ ngắn (800\,ms) để gắn ngữ cảnh hạ tầng vào bản ghi phân tích; khi chạy cục bộ trên máy cá nhân, hệ thống tự động chuyển sang giá trị dự phòng qua biến môi trường.
 
 \subsubsection{Hạ tầng dưới dạng mã (Infrastructure as Code)}
@@ -80,7 +79,7 @@ SQLite là hệ quản trị cơ sở dữ liệu quan hệ nhúng, lưu trữ t
 
 Server-Sent Events (SSE) \cite{sse} là chuẩn truyền thông một chiều từ máy chủ tới trình duyệt trên nền HTTP thông thường. Trình duyệt mở một kết nối \code{GET} duy trì lâu dài với kiểu nội dung \code{text/event-stream}; máy chủ đẩy các sự kiện dạng văn bản (\code{event:} / \code{data:}) ngay khi phát sinh dữ liệu mới và gửi tín hiệu giữ kết nối (\emph{heartbeat}) định kỳ.
 
-So với WebSocket, SSE gọn nhẹ hơn, tương thích tự nhiên với cookie xác thực \code{HttpOnly}, đi qua proxy HTTP dễ dàng và đối tượng \code{EventSource} của trình duyệt có sẵn cơ chế tự động kết nối lại khi đứt quãng. Cloud Sentinel dùng SSE cho cả hai luồng thời gian thực: cập nhật sự cố mới (\code{/api/stream}) và phát trực tiếp các dòng log đã làm sạch (\code{/api/logs/stream}). Khi triển khai sau CloudFront và Nginx, hệ thống bắt buộc tắt bộ đệm phản hồi (\code{proxy\_buffering off}) và tắt bộ nhớ đệm CDN (\code{Managed-CachingDisabled}) để sự kiện được truyền tức thời thay vì bị gom gói tại lớp trung gian.
+So với WebSocket, SSE gọn nhẹ hơn, tương thích tự nhiên với cookie xác thực \code{HttpOnly}, đi qua proxy HTTP dễ dàng và đối tượng \code{EventSource} của trình duyệt có sẵn cơ chế tự động kết nối lại khi đứt quãng. Cloud Sentinel dùng SSE cho cả hai luồng thời gian thực: cập nhật sự cố mới (\code{/api/stream}) và phát trực tiếp các dòng log đã làm sạch (\code{/api/logs/stream}). Khi triển khai sau CloudFront và Nginx, hệ thống bắt buộc tắt bộ đệm phản hồi (\code{proxy_buffering off}) và tắt bộ nhớ đệm CDN (\code{Managed-CachingDisabled}) để sự kiện được truyền tức thời thay vì bị gom gói tại lớp trung gian.
 
 %------------------------------------------------------------------------------
 \subsection{Các mẫu tấn công được phân loại}
