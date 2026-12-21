@@ -6,63 +6,33 @@
 %------------------------------------------------------------------------------
 \subsection{Môi trường và phương pháp kiểm thử}
 
-Quá trình kiểm thử hệ thống được thực hiện trên hai môi trường nhằm đánh giá cả tính đúng đắn của logic phần mềm lẫn khả năng vận hành thực tế trên đám mây:
+Quá trình kiểm thử hệ thống được thực hiện trên hai môi trường nhằm đánh giá đồng thời tính đúng đắn của logic phần mềm và khả năng vận hành thực tế trên đám mây:
 \begin{itemize}
-  \item \textbf{Môi trường phát triển cục bộ:} Hệ điều hành Windows 11, Node.js 22.19.0, trình chạy kiểm thử Vitest 5.0.5, sử dụng cơ sở dữ liệu SQLite tạm thời và mô hình LLM giả lập (\code{mock-llm.mjs}) để kiểm thử độc lập các mô-đun mà không phụ thuộc dịch vụ bên ngoài.
-  \item \textbf{Môi trường triển khai thực tế (AWS):} Hạ tầng vận hành tại vùng \code{ap-southeast-1} (Singapore) qua điểm truy cập công khai CloudFront (\code{https://d2faf7yat8datw.cloudfront.net}), kết nối trực tiếp tới DeepSeek API (\code{deepseek-flash}) và đọc nhật ký thật từ máy ảo EC2.
+  \item \textbf{Môi trường phát triển cục bộ:} Hệ điều hành Windows 11, nền tảng Node.js 22.19.0, công cụ kiểm thử tự động Vitest 5.0.5 \cite{vitest}, cơ sở dữ liệu SQLite tạm thời và máy chủ LLM giả lập để kiểm thử độc lập các thành phần mà không phụ thuộc mạng hay dịch vụ bên ngoài.
+  \item \textbf{Môi trường triển khai thực tế trên AWS:} Hạ tầng vận hành tại vùng Singapore (ap-southeast-1), truy cập công khai qua tên miền HTTPS của CloudFront, kết nối trực tiếp tới dịch vụ DeepSeek API (mô hình deepseek-flash) và đọc nhật ký thật trên máy ảo EC2.
 \end{itemize}
 
-Phương pháp đánh giá chia làm bốn nhóm: (1) kiểm thử tĩnh và kiểm thử đơn vị/tích hợp tự động; (2) kiểm thử luồng toàn trình (end-to-end) cục bộ; (3) kiểm tra triển khai công khai và rà soát an toàn trên AWS; (4) đánh giá định lượng và định tính khả năng suy luận của DeepSeek API.
+Phương pháp đánh giá gồm năm nhóm: (1) kiểm tra tĩnh và kiểm thử đơn vị/tích hợp tự động; (2) kiểm thử toàn trình cục bộ; (3) kiểm chứng triển khai công khai và rà soát an toàn trên AWS; (4) thử nghiệm tích hợp đa giai đoạn trên DeepSeek API; và (5) benchmark định lượng khả năng phát hiện bất thường log trên bộ dữ liệu LogHub.
 
 %------------------------------------------------------------------------------
-\subsection{Kiểm thử đơn vị, tích hợp và toàn trình cục bộ}
+\subsection{Kết quả kiểm thử tự động và toàn trình cục bộ}
 
-\subsubsection{Kiểm tra tĩnh và bộ kiểm thử tự động Vitest}
-Trước khi đóng gói, mã nguồn được kiểm tra kiểu tĩnh bằng trình biên dịch TypeScript (\code{tsc}), kiểm tra cú pháp tệp giao diện (\code{node --check}) và rà soát lỗ hổng thư viện phụ thuộc (\code{npm audit --omit=dev}), ghi nhận \textbf{0 lỗ hổng bảo mật}.
+Trước khi đóng gói, mã nguồn được kiểm tra kiểu tĩnh bằng trình biên dịch TypeScript, kiểm tra cú pháp tệp giao diện và rà soát lỗ hổng bảo mật thư viện phụ thuộc, ghi nhận \textbf{0 lỗ hổng bảo mật}. Bộ kiểm thử đơn vị và tích hợp tự động gồm 11 tệp với tổng cộng \textbf{108 kịch bản kiểm thử} thực thi trong khoảng \textbf{0,93\,giây (928\,ms)}, đạt tỷ lệ thành công \textbf{108/108 (100\%)}. Chi tiết từng tệp kiểm thử được trình bày tại Bảng~\ref{tab:unit-tests} (Phụ lục~\ref{app:details}). Kết quả xác nhận các cơ chế cốt lõi hoạt động chính xác: bộ đọc log chịu được dòng bị cắt cụt và xoay vòng tệp; bộ làm sạch loại bỏ dữ liệu nhạy cảm; cơ chế thực thi đơn luồng và mã băm SHA-256 ngăn chặn gọi trùng lặp LLM; lược đồ Zod từ chối nghiêm ngặt các phản hồi sai định dạng hoặc dư trường.
 
-Bộ kiểm thử tự động gồm 11 tệp với tổng cộng \textbf{108 kịch bản kiểm thử}, tổng thời gian thực thi các tệp khoảng 0,93\,giây (928\,ms), đạt tỷ lệ thành công \textbf{108/108 (100\%)} (Bảng~\ref{tab:unit-tests}). Kết quả xác nhận các cơ chế cốt lõi hoạt động chính xác: bộ đọc log chịu được dòng cắt cụt và xoay vòng tệp (log rotation); bộ làm sạch loại bỏ thành công token, cookie, khóa AWS và email; cơ chế \emph{single-flight} và mã băm SHA-256 ngăn chặn gọi trùng lặp LLM; lược đồ Zod từ chối nghiêm ngặt các phản hồi sai định dạng hoặc dư trường.
-
-\begin{table}[h!]
-\centering
-\caption{Tổng hợp kết quả bộ kiểm thử đơn vị và tích hợp với Vitest}
-\label{tab:unit-tests}
-\footnotesize
-\begin{tabularx}{\textwidth}{L{3.7cm} R{1.6cm} R{1.8cm} X}
-\toprule
-\textbf{Tệp kiểm thử} & \textbf{Số ca} & \textbf{Thời gian} & \textbf{Phạm vi kiểm chứng} \\
-\midrule
-\code{api.test.ts} & 24/24 & 351\,ms & Định tuyến HTTP, xác thực phiên, rate limit, luồng SSE, tệp tĩnh. \\
-\code{collector.test.ts} & 20/20 & 107\,ms & Đọc cuối tệp, xoay vòng log, làm sạch dữ liệu nhạy cảm, mã băm. \\
-\code{llmClient.test.ts} & 12/12 & 41\,ms & JSON mode của DeepSeek, cờ suy luận, cơ chế retry và cache trạng thái. \\
-\code{config.test.ts} & 11/11 & 13\,ms & Giá trị mặc định Zod, quy tắc độ dài token ở môi trường production. \\
-\code{schema.test.ts} & 8/8 & 12\,ms & Ràng buộc lược đồ đầu ra LLM và danh sách giá trị liệt kê. \\
-\code{logStream.test.ts} & 7/7 & 75\,ms & Đọc tăng dần, bộ đệm vòng, gom lô và hoàn trả hàng đợi khi lỗi. \\
-\code{schema.db.test.ts} & 6/6 & 111\,ms & Thao tác lưu trữ, truy vấn lọc và dọn dẹp dữ liệu SQLite WAL. \\
-\code{triage.test.ts} & 6/6 & 108\,ms & Cơ chế single-flight, chống trùng lặp và giãn cách phân tích. \\
-\code{telemetry.test.ts} & 5/5 & 45\,ms & Truy vấn AWS IMDSv2, OCI IMDSv2 và giá trị dự phòng cục bộ. \\
-\code{webhook.test.ts} & 5/5 & 24\,ms & Định dạng gói tin cảnh báo Discord/Slack cho mức \code{HIGH}/\code{CRITICAL}. \\
-\code{logNodeClient.test.ts} & 4/4 & 41\,ms & Giao tiếp kiểm soát trạng thái và kịch bản với nút sinh log. \\
-\midrule
-\textbf{Tổng cộng} & \textbf{108/108} & \textbf{928\,ms} & \textbf{Toàn bộ 11 tệp đều đạt, không có ca kiểm thử lỗi} \\
-\bottomrule
-\end{tabularx}
-\end{table}
-
-\subsubsection{Kiểm thử cục bộ}
-Bản dựng hoàn chỉnh (\code{dist/index.js}) được khởi chạy ở chế độ đọc log máy chủ kết hợp với mock LLM trên cổng cục bộ và nạp sẵn dữ liệu tấn công vét cạn SSH cùng truy vấn dò quét \code{sqlmap} từ địa chỉ \code{198.51.100.44}. Toàn bộ \textbf{12/12 bước kiểm tra} đều đạt yêu cầu:
+Ở bước kiểm thử toàn trình cục bộ, bản dựng hoàn chỉnh được khởi chạy kết hợp với mô hình giả lập và dữ liệu tấn công mẫu gồm hành vi vét cạn SSH cùng truy vấn dò quét SQL từ một địa chỉ IP kiểm thử (198.51.100.44). Toàn bộ \textbf{12/12 bước kiểm tra} đều đạt yêu cầu; bốn nhóm kiểm tra tiêu biểu gồm:
 \begin{itemize}
-  \item Các điểm cuối \code{/healthz} và \code{/readyz} phản hồi mã \code{200}; truy cập \code{/api/dashboard} khi chưa đăng nhập hoặc dùng sai token đều bị chặn với mã \code{401}.
-  \item Đăng nhập hợp lệ cấp cookie phiên thành công; luồng SSE tại \code{/api/stream} gửi ngay sự kiện \code{connected} (81\,byte).
-  \item Kích hoạt phân tích thủ công (\code{POST /api/triage/trigger}) hoàn tất trong 848\,ms (trong đó thời gian gọi mock model là 17\,ms), ghi nhận sự cố phân loại \code{BRUTE_FORCE} mức \code{HIGH} kèm IoC vào SQLite.
-  \item Gửi liên tiếp 12 yêu cầu đăng nhập sai kích hoạt cơ chế giới hạn tần suất: 7 yêu cầu đầu nhận mã \code{401} và 5 yêu cầu tiếp theo bị chặn với mã \code{429}. Ngưỡng của ứng dụng là 10 lượt/phút, tính trên mọi yêu cầu \code{POST /api/session} trong cùng cửa sổ thời gian, kể cả các lượt đăng nhập ở những bước kiểm tra trước đó.
+  \item Các điểm cuối kiểm tra sức khỏe và sẵn sàng phản hồi thành công; mọi truy cập tới dữ liệu giám sát khi chưa đăng nhập hoặc dùng sai mã xác thực đều bị từ chối với mã lỗi 401.
+  \item Đăng nhập hợp lệ cấp cookie phiên thành công; kênh truyền thời gian thực SSE thiết lập kết nối và gửi ngay sự kiện xác nhận (81\,byte).
+  \item Yêu cầu kích hoạt phân tích thủ công hoàn tất trong 848\,ms (trong đó thời gian gọi mô hình giả lập là 17\,ms; phần lớn độ trễ còn lại đến từ thời gian chờ tối đa 800\,ms khi truy vấn siêu dữ liệu IMDSv2 trên máy cục bộ cùng chi phí đọc log và ghi cơ sở dữ liệu), ghi nhận đúng sự cố tấn công vét cạn SSH mức độ cao kèm chỉ dấu xâm nhập.
+  \item Gửi liên tiếp 12 yêu cầu đăng nhập sai kích hoạt cơ chế giới hạn tần suất: 7 yêu cầu đầu trả về lỗi xác thực (401) và 5 yêu cầu sau bị chặn với mã quá tần suất (429), phù hợp với ngưỡng 10 lượt/phút tính chung cho cả các lượt đăng nhập trước đó trong cùng cửa sổ thời gian.
 \end{itemize}
 
 %------------------------------------------------------------------------------
-\subsection{Đánh giá triển khai thực tế và bảo mật trên AWS}
+\subsection{Kết quả triển khai thực tế và bảo mật trên AWS}
 
-Hệ thống sau khi triển khai bằng Terraform lên AWS được đánh giá thông qua điểm cuối công khai CloudFront và kiểm tra kết nối mạng trực tiếp tới địa chỉ Elastic IP của máy chủ gốc (\code{47.130.253.208}). Toàn bộ \textbf{7/7 hạng mục kiểm tra} hạ tầng đều đạt (Bảng~\ref{tab:aws-eval}).
+Sau khi triển khai bằng Terraform lên AWS, hệ thống được kiểm chứng thông qua tên miền HTTPS công khai của CloudFront kết hợp quét cổng trực tiếp tới địa chỉ IP công khai của máy chủ gốc. Toàn bộ \textbf{7/7 hạng mục kiểm tra} hạ tầng đều đạt yêu cầu (Bảng~\ref{tab:aws-eval}).
 
-\begin{table}[h!]
+\begin{table}[htbp]
 \centering
 \caption{Kết quả kiểm tra triển khai công khai trên hạ tầng AWS}
 \label{tab:aws-eval}
@@ -71,52 +41,209 @@ Hệ thống sau khi triển khai bằng Terraform lên AWS được đánh giá
 \toprule
 \textbf{Hạng mục kiểm tra} & \textbf{Kỳ vọng} & \textbf{Kết quả ghi nhận} \\
 \midrule
-\code{GET /healthz} qua CloudFront & HTTP 200, \code{ok} & HTTP 200, \code{status=ok}, \code{service=cloud-sentinel}. \\
-\code{GET /} (Giao diện web) & HTTP 200, HTML & HTTP 200, tải đủ 11.788\,byte tài nguyên giao diện. \\
-\code{POST /api/session} & HTTP 200, đặt cookie & Đăng nhập thành công với cookie \code{HttpOnly; Secure}. \\
-\code{GET /api/dashboard} & HTTP 200, dữ liệu JSON & HTTP 200, trả về 25 bản ghi sự cố gần nhất và telemetry. \\
-\code{GET /api/llm/status} & Kết nối DeepSeek & \code{reachable=true}, mô hình \code{deepseek-flash}, độ trễ 97\,ms. \\
-\code{GET /api/logs/status} & Đọc log máy chủ thật & \code{mode=host}, đang theo dõi, đã đọc 2.900 dòng log. \\
-Quét cổng trên Elastic IP & Đóng cổng 80, 443, 8501 & Cả ba cổng đều đóng; mọi truy cập trực tiếp bị từ chối. \\
+Kiểm tra sức khỏe qua CloudFront & Phản hồi HTTP 200 & Thành công (HTTP 200), dịch vụ ở trạng thái bình thường. \\
+Tải giao diện web chính & Phản hồi HTTP 200, HTML & Tải đầy đủ 11.788\,byte tài nguyên giao diện. \\
+Đăng nhập khởi tạo phiên & HTTP 200, cấp cookie & Đăng nhập thành công với cookie an toàn chỉ gửi qua HTTPS. \\
+Truy vấn dữ liệu bảng điều khiển & HTTP 200, JSON & Trả về 25 bản ghi sự cố gần nhất kèm thông số tài nguyên máy chủ. \\
+Kiểm tra trạng thái dịch vụ AI & Kết nối DeepSeek thành công & Trạng thái sẵn sàng, mô hình deepseek-flash, độ trễ kiểm tra trạng thái 97\,ms (không phải độ trễ suy luận). \\
+Kiểm tra trạng thái đọc log & Đọc log máy chủ thật & Chế độ đọc log trực tiếp trên EC2 đang hoạt động, đã nạp 2.900 dòng log. \\
+Quét cổng trên địa chỉ IP máy chủ gốc & Đóng toàn bộ cổng web và ứng dụng & Cả ba cổng web và ứng dụng (80, 443, 8501) đều đóng; mọi truy cập trực tiếp bị từ chối. \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
-Về mặt an toàn vận hành, rà soát tĩnh toàn bộ mã nguồn \code{src/*.ts} xác nhận không tồn tại bất kỳ lời gọi thực thi tiến trình hệ thống nào (\code{child_process}, \code{execSync}, \code{spawn}, \code{eval}). Ở tầng mạng, việc đóng hoàn toàn các cổng trên Elastic IP và chỉ cho phép dải IP định danh của CloudFront truy cập cổng 80 đảm bảo lớp biên CDN là điểm vào công khai duy nhất, kết hợp với giới hạn tần suất hai lớp (Nginx 10\,yêu cầu/phút và bộ đếm trong ứng dụng).
+Về mặt an toàn vận hành, rà soát tĩnh toàn bộ mã nguồn backend xác nhận không tồn tại bất kỳ lời gọi thực thi tiến trình hệ điều hành hay đánh giá mã động nào. Ở tầng mạng, việc đóng hoàn toàn truy cập trực tiếp vào máy chủ gốc và chỉ cho phép dải mạng định danh của CloudFront đi qua cổng nội bộ đảm bảo mạng phân phối biên CDN là điểm vào công khai duy nhất, kết hợp giới hạn tần suất hai lớp (ở Nginx và trong ứng dụng).
 
 %------------------------------------------------------------------------------
 \subsection{Đánh giá hiệu năng và chất lượng suy luận của DeepSeek API}
 
-Để kiểm chứng khả năng tích hợp thực tế với DeepSeek API (\url{https://api.deepseek.com/chat/completions}), hệ thống được thử nghiệm trực tiếp trên máy chủ EC2 bằng cách chèn một kịch bản tấn công đa giai đoạn vào nhật ký thật: ba lần đăng nhập SSH thất bại cho tài khoản \code{reason.test} từ địa chỉ \code{198.51.100.23}, nối tiếp bởi một truy vấn tiêm nhiễm SQL (\code{sqlmap} tới đường dẫn \code{/search?q=1' OR '1'='1}) từ cùng địa chỉ IP này.
+Để kiểm chứng khả năng tích hợp thực tế với DeepSeek API, hệ thống được thử nghiệm trực tiếp trên máy chủ EC2 bằng cách chèn một kịch bản tấn công đa giai đoạn vào nhật ký thật: ba lần đăng nhập SSH thất bại từ một địa chỉ IP kiểm thử (198.51.100.23), nối tiếp bởi một truy vấn tiêm nhiễm SQL (sử dụng công cụ dò quét phổ biến) từ cùng địa chỉ IP này.
 
-Thử nghiệm được thực hiện dưới hai cấu hình suy luận của mô hình \code{deepseek-flash} để đối chiếu đánh đổi giữa độ trễ và chất lượng phân tích (Bảng~\ref{tab:deepseek-eval}).
+Thử nghiệm được thực hiện dưới hai cấu hình suy luận của mô hình deepseek-flash để đối chiếu định tính đánh đổi giữa độ trễ và chất lượng phân tích trên cùng một kịch bản đơn lẻ ($n = 1$; Bảng~\ref{tab:deepseek-eval}).
 
-\begin{table}[h!]
+\begin{table}[htbp]
 \centering
-\caption{So sánh hiệu năng và chất lượng phân tích giữa hai chế độ suy luận của DeepSeek API}
+\caption{So sánh độ trễ và chất lượng phân tích giữa hai chế độ suy luận của DeepSeek API ($n = 1$)}
 \label{tab:deepseek-eval}
 \footnotesize
 \begin{tabularx}{\textwidth}{L{3.8cm} R{2.1cm} R{2.1cm} X}
 \toprule
 \textbf{Cấu hình suy luận} & \textbf{Token suy luận} & \textbf{Độ trễ} & \textbf{Chất lượng phân tích ghi nhận} \\
 \midrule
-Tắt suy luận (\code{thinking: disabled}) & 0 & 1,35\,s & JSON hợp lệ; chỉ nhận diện được các lần đăng nhập SSH thất bại, bỏ sót mối liên hệ với truy vấn \code{sqlmap}. \\
-Bật suy luận mức cao (\code{reasoning_effort: high}) & 34 & 6,07\,s & JSON hợp lệ; liên kết chéo được cả hai tệp log theo IP nguồn \code{198.51.100.23}, tóm tắt đầy đủ cả vét cạn SSH lẫn dò quét SQLi và trích xuất đủ IoC. \\
+Tắt suy luận & 0 & 1,35\,s & JSON hợp lệ; chỉ nhận diện được các lần đăng nhập SSH thất bại, bỏ sót mối liên hệ với truy vấn dò quét SQL. \\
+Bật suy luận mức cao & 34 & 6,07\,s & JSON hợp lệ; liên kết chéo được cả hai nguồn log theo cùng địa chỉ IP nguồn, tóm tắt đầy đủ cả vét cạn SSH lẫn dò quét SQL và trích xuất đủ chỉ dấu xâm nhập. \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
-Kết quả cho thấy việc bật chế độ suy luận (\code{thinking: enabled}, \code{reasoning_effort: high}) không làm phá vỡ định dạng đầu ra \code{json_object} của \code{deepseek-flash}, đồng thời nâng cao rõ rệt khả năng tổng hợp ngữ cảnh từ nhiều nguồn log khác nhau. Mức tăng độ trễ từ 1,35\,giây lên 6,07\,giây (6.065\,ms) hoàn toàn nằm trong ngưỡng an toàn so với chu kỳ giãn cách phân tích tối thiểu 30\,giây (\code{ANALYSIS_MIN_INTERVAL_MS=30000}), không gây nghẽn hàng đợi xử lý.
+Kết quả cho thấy việc bật chế độ suy luận mức cao không làm phá vỡ định dạng đầu ra JSON của mô hình deepseek-flash; trong kịch bản thử nghiệm đơn lẻ này, mô hình đã liên kết chéo được thông tin từ hai nguồn log khác nhau. Mức tăng độ trễ từ 1,35\,giây lên 6,07\,giây (6.065\,ms) hoàn toàn nằm trong ngưỡng an toàn so với khoảng giãn cách phân tích tối thiểu 30\,giây, không gây nghẽn hàng đợi xử lý.
 
 %------------------------------------------------------------------------------
-\subsection{Nhận xét và hạn chế còn tồn tại}
+\subsection{LLM Benchmark: Đánh giá khả năng hiểu log của DeepSeek trên LogHub}
+\label{sec:llm-benchmark}
 
-Qua quá trình kiểm thử và vận hành thực tế, hệ thống đáp ứng cơ bản các mục tiêu đề ra: kiến trúc tách rời hoạt động ổn định trên gói AWS Free Tier, luồng xử lý log đảm bảo tính chỉ đọc và ẩn danh thông tin nhạy cảm, cơ chế kiểm định lược đồ Zod loại bỏ rủi ro sai lệch cấu trúc từ LLM.
+Thử nghiệm đa giai đoạn ở mục trên chỉ mang tính kiểm chứng tích hợp đơn lẻ ($n = 1$). Để đánh giá định lượng và khách quan hơn năng lực phát hiện bất thường log theo hướng \emph{zero-shot} (không cung cấp ví dụ mẫu) của các mô hình DeepSeek, đề tài thực hiện một bộ benchmark độc lập trên ba bộ dữ liệu công khai thuộc LogHub \cite{zhu2023loghub}, bao gồm HDFS\_v1 \cite{xu2009hdfs}, BGL và Thunderbird \cite{oliner2007supercomputers}.
 
-Bên cạnh các kết quả đạt được, đánh giá cũng chỉ ra một số hạn chế cần lưu ý trong phạm vi hiện tại:
+\subsubsection{Thiết lập dữ liệu, cấu hình và phương pháp đối chứng}
+
+Mỗi bộ dữ liệu được lấy mẫu ngẫu nhiên cân bằng gồm 100 mẫu bình thường và 100 mẫu bất thường (tổng cộng 600 cửa sổ đánh giá), như tóm tắt trong Bảng~\ref{tab:benchmark-datasets}.
+
+\begin{table}[htbp]
+\centering
+\caption{Ba bộ dữ liệu LogHub sử dụng trong LLM Benchmark}
+\label{tab:benchmark-datasets}
+\footnotesize
+\begin{tabularx}{\textwidth}{L{2.0cm} L{4.0cm} L{2.3cm} X}
+\toprule
+\textbf{Bộ dữ liệu} & \textbf{Nguồn (Hugging Face)} & \textbf{Đơn vị mẫu} & \textbf{Quy mô gốc và tỷ lệ bất thường} \\
+\midrule
+HDFS\_v1 & shawhin/HDFS\_v1\_blocks \cite{hf-hdfs} & 1 phiên block HDFS & 57.507 block kiểm thử, 1.684 bất thường (2,93\%); loại 3 block dài trên 8.000 ký tự. \\
+BGL & logfit-project/BGL \cite{hf-bgl} & 11 dòng log liên tiếp & 4.747.963 dòng, 348.460 dòng bất thường (7,34\%). \\
+Thunderbird & logfit-project/Thunderbird \cite{hf-thunderbird} & 11 dòng log liên tiếp & 211.212.192 dòng, khoảng 1,75\% bất thường (ước lượng trên 2.000 dòng). \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Trên BGL và Thunderbird, mỗi cửa sổ bất thường lấy tâm tại một dòng mang nhãn bất thường (5 dòng trước và 5 dòng sau), còn cửa sổ bình thường gồm 11 dòng liên tiếp đều mang nhãn bình thường. Ngữ nghĩa nhãn cần được lưu ý khi diễn giải kết quả: ở HDFS\_v1, nhãn được gán ở mức block nên một số bất thường không biểu hiện trực tiếp trong nội dung văn bản của chính block đó; ở BGL và Thunderbird, nhãn đánh dấu các \emph{cửa sổ bất thường được ghi nhận} (\emph{injected anomaly windows}), do đó những cửa sổ mang nhãn bình thường vẫn có thể chứa thông điệp lỗi nghiêm trọng hoặc cảnh báo phần cứng.
+
+Ba cấu hình mô hình DeepSeek được đánh giá với cùng thiết lập nhiệt độ lấy mẫu bằng 0, chế độ xuất JSON, tối đa 3 lần thử lại và mức đồng thời 3 luồng. Mỗi yêu cầu đòi hỏi đầu ra JSON nhị phân gồm nhãn bất thường, độ tin cậy và lý do giải thích một câu; tất cả các cấu hình đều đạt tỷ lệ phản hồi JSON hợp lệ \textbf{200/200} trên mỗi bộ dữ liệu:
 \begin{itemize}
-  \item \textbf{Phạm vi kiểm thử tự động:} Giao diện người dùng mới được kiểm tra ở mức tải tài nguyên và phản hồi HTTP, chưa có bộ kiểm thử tự động hóa thao tác trình duyệt (như Playwright) và chưa thực hiện kiểm thử chịu tải (load testing) với lưu lượng log lớn.
-  \item \textbf{Bảo vệ lớp biên công khai:} Bảng điều khiển công khai trên CloudFront hiện được bảo vệ bằng mã xác thực vận hành và giới hạn tần suất, chưa tích hợp tường lửa ứng dụng web (AWS WAF) hay danh sách cho phép theo địa chỉ IP.
-  \item \textbf{Tự động hóa vận hành và diễn tập khôi phục:} Kịch bản sao lưu cơ sở dữ liệu lên S3 (\code{backup.sh}) và hàm dọn dẹp dữ liệu cũ (\code{RETENTION_DAYS}) đã được xây dựng nhưng chưa lập lịch chạy tự động định kỳ; việc diễn tập khôi phục dữ liệu từ bản sao lưu và xác nhận nhận email cảnh báo qua Amazon SNS chưa được thực hiện đầy đủ.
-  \item \textbf{Hiển thị chuỗi lập luận:} Hệ thống hiện chỉ lưu kết quả JSON cuối cùng và loại bỏ trường \code{reasoning_content} của DeepSeek nên người vận hành chưa thể xem lại quá trình suy luận chi tiết của mô hình trên giao diện.
+  \item \textbf{flash-off:} mô hình deepseek-flash, tắt chế độ suy luận, giới hạn 256 token đầu ra.
+  \item \textbf{flash-think:} mô hình deepseek-flash, bật chế độ suy luận mức cao, giới hạn 2.048 token đầu ra.
+  \item \textbf{v4pro-off:} mô hình deepseek-v4-pro, tắt chế độ suy luận, giới hạn 256 token đầu ra.
+\end{itemize}
+Kết quả được đối chiếu với hai phương pháp đối chứng (\emph{baseline}): \textbf{majority} (luôn dự đoán bình thường, đạt Accuracy = 0,500; F1 = 0,000; MCC = 0,000 trên mẫu cân bằng) và \textbf{keyword} (biểu thức chính quy không phân biệt hoa thường dựa trên các từ khóa lỗi đặc trưng như ERROR, FATAL, timeout, fail, corrupt; chuỗi đầy đủ được trình bày tại Bảng~\ref{tab:keyword-regex}, Phụ lục~\ref{app:details}).
+
+\subsubsection{Kết quả phân loại tổng hợp}
+
+Bảng~\ref{tab:benchmark-results} và Hình~\ref{fig:benchmark-quality} tổng hợp các chỉ số phân loại (Accuracy kèm khoảng tin cậy bootstrap 95\% với 2.000 lần lấy mẫu lại, Precision, Recall, F1, MCC và độ trễ trung vị p50) trên cả ba bộ dữ liệu.
+
+\begin{table}[htbp]
+\centering
+\caption{Kết quả phân loại bất thường trên 200 cửa sổ cân bằng cho mỗi bộ dữ liệu}
+\label{tab:benchmark-results}
+\footnotesize
+\begin{tabularx}{\textwidth}{L{2.1cm} L{1.9cm} L{3.0cm} R{0.9cm} R{0.9cm} R{0.9cm} R{0.9cm} X}
+\toprule
+\textbf{Bộ dữ liệu} & \textbf{Phương pháp} & \textbf{Acc [95\% CI]} & \textbf{Prec} & \textbf{Rec} & \textbf{F1} & \textbf{MCC} & \textbf{p50} \\
+\midrule
+HDFS & keyword & \textbf{0,695} [0,630; 0,755] & 0,714 & 0,650 & 0,681 & \textbf{0,392} & --- \\
+HDFS & flash-off & 0,690 [0,625; 0,755] & 0,698 & 0,670 & \textbf{0,684} & 0,380 & 761\,ms \\
+HDFS & flash-think & 0,645 [0,575; 0,710] & 0,644 & 0,650 & 0,647 & 0,290 & 1.566\,ms \\
+HDFS & v4pro-off & 0,575 [0,505; 0,640] & 0,667 & 0,300 & 0,414 & 0,180 & 1.740\,ms \\
+\midrule
+BGL & keyword & \textbf{0,830} [0,780; 0,880] & 0,746 & 1,000 & \textbf{0,855} & \textbf{0,702} & --- \\
+BGL & flash-off & 0,640 [0,570; 0,705] & 0,581 & 1,000 & 0,735 & 0,403 & 718\,ms \\
+BGL & flash-think & 0,620 [0,545; 0,690] & 0,568 & 1,000 & 0,725 & 0,369 & 1.027\,ms \\
+BGL & v4pro-off & 0,715 [0,655; 0,780] & 0,637 & 1,000 & 0,778 & 0,523 & 1.694\,ms \\
+\midrule
+Thunderbird & keyword & \textbf{0,875} [0,830; 0,920] & 0,800 & 1,000 & \textbf{0,889} & \textbf{0,775} & --- \\
+Thunderbird & flash-off & 0,760 [0,700; 0,815] & 0,676 & 1,000 & 0,806 & 0,593 & 655\,ms \\
+Thunderbird & flash-think & 0,750 [0,685; 0,805] & 0,667 & 1,000 & 0,800 & 0,577 & 879\,ms \\
+Thunderbird & v4pro-off & 0,770 [0,710; 0,825] & 0,685 & 1,000 & 0,813 & 0,608 & 1.702\,ms \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{dataset_quality.png}
+  \caption{So sánh Accuracy và điểm F1 theo từng bộ dữ liệu và mô hình}
+  \label{fig:benchmark-quality}
+\end{figure}
+
+\subsubsection{Độ trễ và mức tiêu thụ token}
+
+Bảng~\ref{tab:benchmark-cost} và Hình~\ref{fig:benchmark-latency} trình bày phân vị độ trễ (p50/p95) và tổng số token đầu vào/đầu ra trên mỗi tập 200 cửa sổ. Lượng token đầu vào gần như không đổi giữa các cấu hình, trong khi chế độ suy luận làm tăng token đầu ra từ \textbf{2 đến 7 lần} và kéo độ trễ trung vị tăng từ \textbf{1,3 đến 2,1 lần} (p95 trên HDFS tăng tới 5,3 lần). Đồng thời, v4pro-off chậm hơn flash-off khoảng \textbf{2,3 đến 2,6 lần} dù tổng số token tương đương.
+
+\begin{table}[htbp]
+\centering
+\caption{Độ trễ (p50 / p95) và tổng số token (đầu vào / đầu ra) trên 200 cửa sổ}
+\label{tab:benchmark-cost}
+\footnotesize
+\begin{tabularx}{\textwidth}{L{1.9cm} X X X}
+\toprule
+\textbf{Bộ dữ liệu} & \textbf{flash-off} & \textbf{flash-think} & \textbf{v4pro-off} \\
+\midrule
+HDFS & 761 / 1.473\,ms \newline 200.685 / 9.161 token & 1.566 / 7.770\,ms \newline 205.685 / 62.584 token & 1.740 / 2.172\,ms \newline 200.085 / 7.818 token \\
+\midrule
+BGL & 718 / 1.739\,ms \newline 152.393 / 7.809 token & 1.027 / 2.794\,ms \newline 157.393 / 20.693 token & 1.694 / 2.302\,ms \newline 151.793 / 7.238 token \\
+\midrule
+Thunderbird & 655 / 1.378\,ms \newline 211.087 / 8.571 token & 879 / 2.265\,ms \newline 216.087 / 18.060 token & 1.702 / 2.384\,ms \newline 210.487 / 8.232 token \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{dataset_latency.png}
+  \caption{So sánh độ trễ p50 và p95 giữa các cấu hình DeepSeek trên ba bộ dữ liệu (lưu ý hai trục tung có thang đo khác nhau: 0--1.750\,ms cho p50 và 0--8.000\,ms cho p95)}
+  \label{fig:benchmark-latency}
+\end{figure}
+
+\subsubsection{Phân tích sai số và Precision theo tỷ lệ thực tế}
+
+Hình~\ref{fig:benchmark-confusions} minh họa ma trận nhầm lẫn của ba cấu hình DeepSeek trên từng bộ dữ liệu. Từ kết quả thực nghiệm, có thể rút ra bốn nhận xét chính:
+\begin{enumerate}
+  \item \textbf{Quy tắc từ khóa vượt trội trên cả ba bộ dữ liệu:} keyword đạt Accuracy tương đương flash-off trên HDFS (0,695 so với 0,690; đồng thuận 193/200 mẫu, tức 96,5\%) và dẫn trước rõ rệt trên BGL (+11,5 điểm phần trăm so với v4pro-off; đồng thuận 160/200 = 80,0\% với flash-off) lẫn Thunderbird (+10,5 điểm phần trăm so với v4pro-off; đồng thuận 177/200 = 88,5\%).
+  \item \textbf{Mô hình lớn hơn không đồng nghĩa với hiệu quả cao hơn:} deepseek-v4-pro cải thiện so với flash-off trên BGL (+7,5 điểm phần trăm Accuracy, +0,12 MCC nhờ giảm cảnh báo giả từ 72 xuống 57) và Thunderbird (+1,0 điểm phần trăm), nhưng giảm mạnh trên HDFS (Recall chỉ còn 0,300; chỉ dự đoán bất thường 45/200 lần và bỏ sót 70/100 mẫu lỗi).
+  \item \textbf{Chế độ suy luận không cải thiện phát hiện nhị phân:} flash-think đạt Accuracy thấp hơn flash-off trên cả ba bộ (-4,5; -2,0 và -1,0 điểm phần trăm) dù tiêu tốn nhiều token và độ trễ hơn đáng kể.
+  \item \textbf{Lệch ngữ nghĩa nhãn là nguyên nhân sai số chủ đạo:} Trên HDFS (flash-off: 29 FP, 33 FN), một số mẫu bất thường không lộ dấu hiệu lỗi trong văn bản, trong khi mẫu bình thường có thể chứa ngoại lệ truyền dữ liệu nhưng vẫn xác thực thành công. Trên BGL (72 FP cho flash-off so với 34 FP cho keyword; 0 FN) và Thunderbird (48 FP cho flash-off so với 25 FP cho keyword; 0 FN), mọi LLM đều đạt Recall 1,000; toàn bộ sai số là cảnh báo giả trên các cửa sổ bình thường chứa thông điệp lỗi nghiêm trọng (như FATAL), ngoại lệ phần cứng (\emph{floating point alignment}), cảnh báo nhiệt độ hoặc lỗi truy vấn tài nguyên.
+\end{enumerate}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.92\textwidth]{dataset_confusions.png}
+  \caption{Ma trận nhầm lẫn của ba cấu hình DeepSeek trên HDFS\_v1, BGL và Thunderbird}
+  \label{fig:benchmark-confusions}
+\end{figure}
+
+Khi quy đổi tỷ lệ dương tính thật (TPR) và tỷ lệ dương tính giả (FPR) từ mẫu cân bằng về tỷ lệ bất thường thực tế $p$ của từng bộ dữ liệu theo công thức Bayes:
+\[
+  \text{Precision}_{p} = \frac{p \cdot \text{TPR}}{p \cdot \text{TPR} + (1 - p) \cdot \text{FPR}},
+\]
+chỉ số Precision của mọi phương pháp tiêu biểu đều giảm xuống mức rất thấp (Bảng~\ref{tab:benchmark-prevalence}).
+
+\begin{table}[htbp]
+\centering
+\caption{Chỉ số Precision quy đổi theo tỷ lệ bất thường thực tế (\emph{prevalence})}
+\label{tab:benchmark-prevalence}
+\footnotesize
+\begin{tabularx}{\textwidth}{L{3.2cm} L{2.4cm} R{1.8cm} R{1.8cm} X}
+\toprule
+\textbf{Bộ dữ liệu (tỷ lệ)} & \textbf{Phương pháp} & \textbf{TPR} & \textbf{FPR} & \textbf{Precision thực tế} \\
+\midrule
+HDFS (2,93\%) & keyword & 0,65 & 0,26 & \textbf{7,0\%} \\
+HDFS (2,93\%) & flash-off & 0,67 & 0,29 & 6,5\% \\
+\midrule
+BGL (7,34\%) & keyword & 1,00 & 0,34 & \textbf{18,9\%} \\
+BGL (7,34\%) & flash-off & 1,00 & 0,72 & 9,9\% \\
+BGL (7,34\%) & v4pro-off & 1,00 & 0,57 & 12,2\% \\
+\midrule
+Thunderbird (1,75\%) & keyword & 1,00 & 0,25 & \textbf{6,7\%} \\
+Thunderbird (1,75\%) & flash-off & 1,00 & 0,48 & 3,6\% \\
+Thunderbird (1,75\%) & v4pro-off & 1,00 & 0,46 & 3,7\% \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsubsection{Hàm ý đối với kiến trúc Cloud Sentinel}
+
+Đối chiếu giữa ca thử nghiệm đa giai đoạn (mục trước) và bộ benchmark LogHub làm rõ vai trò phù hợp của LLM trong hệ thống giám sát log:
+\begin{itemize}
+  \item \textbf{Không dùng LLM làm bộ lọc cảnh báo nhị phân độc lập:} Ở bài toán phát hiện bất thường đơn thuần, quy tắc từ khóa nhanh hơn, rẻ hơn và tạo ít cảnh báo giả hơn cả hai mô hình DeepSeek được khảo sát. Với Precision thực tế chỉ đạt 3,6\%--18,9\%, chưa phương pháp nào đủ tin cậy để tự động kích hoạt hành động ngăn chặn.
+  \item \textbf{Ưu tiên vai trò tổng hợp và giải thích ngữ cảnh:} Thế mạnh rõ rệt của LLM nằm ở việc liên kết chéo nhiều nguồn log, tóm tắt diễn biến, trích xuất IoC và đề xuất hướng xử lý (như trong kịch bản kết hợp SSH và dò quét SQL). Điều này cũng lý giải sự khác biệt giữa hai thử nghiệm về chế độ suy luận: nên \emph{tắt} suy luận cho tác vụ sàng lọc bất thường nhị phân tốc độ cao (tránh tăng chi phí và độ trễ), trong khi có thể cân nhắc \emph{bật} suy luận cho tác vụ tổng hợp sự cố đa nguồn đòi hỏi liên kết ngữ cảnh sâu. Với tác vụ phân loại nhị phân, nên ưu tiên deepseek-flash tắt suy luận thay vì nâng cấp sang deepseek-v4-pro.
+  \item \textbf{Hướng mở rộng benchmark tiếp theo:} Chuẩn hóa lại nhãn theo dấu hiệu có thể quan sát trực tiếp trong văn bản, đánh giá kỹ thuật cung cấp ví dụ mẫu (\emph{few-shot prompting}), khảo sát mô hình lai (quy tắc lọc tầng đầu kết hợp LLM giải thích tầng sau) và bổ sung bộ log bảo mật đa lớp có gán nhãn loại tấn công.
+\end{itemize}
+
+%------------------------------------------------------------------------------
+\subsection{Nhận xét và giới hạn của quá trình đánh giá}
+
+Qua quá trình kiểm thử và vận hành thực tế, hệ thống đáp ứng các mục tiêu cốt lõi, với các giới hạn vận hành đã nêu rõ: kiến trúc tách rời hoạt động ổn định trên gói AWS Free Tier, luồng xử lý log đảm bảo tính chỉ đọc và ẩn danh thông tin nhạy cảm, cơ chế kiểm định lược đồ Zod loại bỏ rủi ro sai lệch cấu trúc từ LLM.
+
+Xét riêng về độ bao phủ và tính khái quát của phép đánh giá, cần lưu ý một số điểm giới hạn sau:
+\begin{itemize}
+  \item \textbf{Độ bao phủ kiểm thử tự động:} Giao diện người dùng mới được kiểm tra ở mức tải tài nguyên và phản hồi HTTP, chưa có kiểm thử tự động hóa thao tác trình duyệt (như Playwright \cite{playwright}), chưa có kiểm thử chịu tải và chưa có ca kiểm thử thực nghiệm chèn câu lệnh độc hại (\emph{prompt injection}) trực tiếp vào dữ liệu log.
+  \item \textbf{Giới hạn của benchmark LogHub và kịch bản tích hợp:} Bộ benchmark ở mục~\ref{sec:llm-benchmark} chỉ dùng 200 cửa sổ cân bằng mỗi bộ (khoảng tin cậy khoảng $\pm$5--8 điểm phần trăm), thiết lập \emph{zero-shot} với một lời nhắc cố định và có khả năng dữ liệu công khai đã xuất hiện trong tập huấn luyện của mô hình; các số liệu độ trễ và lượng token phản ánh điều kiện mạng tại thời điểm đo; đầu ra của LLM API không hoàn toàn tất định ngay cả khi đặt nhiệt độ bằng 0. Ngoài ra, ca kiểm thử tích hợp đa nguồn SSH và SQL trên AWS mới dừng ở một kịch bản đơn lẻ ($n = 1$) nên chưa đo chất lượng phân loại đa lớp trên log bảo mật thực tế có gán nhãn.
+  \item \textbf{Phạm vi kiểm chứng vận hành thực tế:} Cơ chế cảnh báo webhook Discord/Slack mới dừng ở kiểm thử đơn vị giả lập; giới hạn tần suất phía Nginx và điểm kích hoạt phân tích thủ công, quy trình diễn tập khôi phục dữ liệu từ S3 và xác nhận nhận email cảnh báo qua Amazon SNS chưa được kiểm chứng đầu-cuối trên môi trường thật.
 \end{itemize}

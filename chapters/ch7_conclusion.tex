@@ -6,13 +6,13 @@
 %------------------------------------------------------------------------------
 \subsection{Kết quả đạt được}
 
-Đề tài đã thiết kế, hiện thực và triển khai hoàn chỉnh hệ thống \textbf{Cloud Sentinel} --- trợ lý phân loại sự cố bảo mật tự động từ nhật ký hệ thống, đáp ứng cơ bản bốn mục tiêu đặt ra ban đầu:
+Đề tài đã thiết kế, hiện thực và triển khai hoàn chỉnh hệ thống \textbf{Cloud Sentinel} --- trợ lý phân loại sự cố bảo mật tự động từ nhật ký hệ thống, đáp ứng các mục tiêu cốt lõi đã đặt ra (với các giới hạn vận hành được chỉ rõ bên dưới):
 
 \begin{enumerate}
-  \item \textbf{Kiến trúc đám mây tách rời và triển khai thực tế bằng IaC:} Toàn bộ hạ tầng trên AWS (\code{ap-southeast-1}) được tự động hóa bằng Terraform trong giới hạn gói Free Tier. Hệ thống kết hợp mạng phân phối biên Amazon CloudFront (chấm dứt TLS và phân phối giao diện HTTPS) với máy chủ EC2 \code{t3.micro} được cô lập hoàn toàn khỏi truy cập trực tiếp từ Internet, quản trị không mở cổng SSH qua AWS SSM Session Manager và quản lý tập trung khóa bí mật qua SSM Parameter Store.
-  \item \textbf{Đường ống thu thập log an toàn và tối ưu tài nguyên:} Tác nhân giám sát vận hành ở chế độ chỉ đọc dưới tài khoản không đặc quyền, tuyệt đối không sử dụng các API thực thi lệnh hệ điều hành. Dữ liệu log được ẩn danh hóa thông tin nhạy cảm ngay tại máy chủ, gom lô thích ứng theo ngưỡng dòng hoặc thời gian chờ, đồng thời áp dụng mã băm SHA-256 và cơ chế \emph{single-flight} để loại bỏ các lượt gọi LLM trùng lặp.
-  \item \textbf{Suy luận phân loại có cấu trúc với DeepSeek API:} Chuyển đổi thành công nút suy luận sang dịch vụ DeepSeek API (\code{deepseek-flash}) với chế độ suy luận mức cao (\code{thinking: enabled}, \code{reasoning_effort: high}) và định dạng đầu ra \code{json_object}, kết hợp lớp kiểm định lược đồ Zod 4 nghiêm ngặt. Thực nghiệm cho thấy mô hình có khả năng liên kết chéo dữ liệu giữa log xác thực SSH và log truy cập web để trích xuất chỉ dấu xâm nhập (IoC) chính xác, giữ nguyên khả năng chuyển đổi linh hoạt sang mô hình giả lập cục bộ hoặc nút GPU tự vận hành.
-  \item \textbf{Giám sát thời gian thực và kiểm chứng toàn diện:} Hoàn thiện bảng điều khiển web cập nhật luồng log và sự cố tức thời qua Server-Sent Events (SSE), tích hợp cảnh báo webhook cho sự cố nghiêm trọng, cùng bộ 108 kịch bản kiểm thử tự động (Vitest), 12 bước kiểm thử toàn trình cục bộ và 7 hạng mục kiểm tra triển khai thực tế trên CloudFront đều đạt kết quả tốt.
+  \item \textbf{Kiến trúc đám mây tách rời và triển khai thực tế bằng IaC:} Toàn bộ hạ tầng trên AWS (vùng Singapore) được tự động hóa bằng Terraform trong giới hạn gói Free Tier. Hệ thống kết hợp mạng phân phối biên Amazon CloudFront (chấm dứt TLS và phân phối giao diện HTTPS) với máy chủ EC2 cấu hình nhỏ (t3.micro) được cô lập hoàn toàn khỏi truy cập trực tiếp từ Internet, quản trị không mở cổng SSH qua AWS SSM Session Manager và quản lý tập trung khóa bí mật qua SSM Parameter Store.
+  \item \textbf{Đường ống thu thập log an toàn và tối ưu tài nguyên:} Tác nhân giám sát vận hành ở chế độ chỉ đọc dưới tài khoản không đặc quyền (chỉ có quyền đọc tệp log cần thiết), tuyệt đối không sử dụng các giao diện thực thi lệnh hệ điều hành. Dữ liệu log được ẩn danh hóa thông tin nhạy cảm ngay tại máy chủ, gom lô thích ứng theo ngưỡng dòng hoặc thời gian chờ, đồng thời áp dụng mã băm SHA-256 và cơ chế thực thi đơn luồng để loại bỏ các lượt gọi LLM trùng lặp.
+  \item \textbf{Suy luận phân loại có cấu trúc với DeepSeek API:} Tích hợp thành công dịch vụ DeepSeek API (mô hình deepseek-flash) với chế độ xuất định dạng JSON và lớp kiểm định lược đồ Zod 4 nghiêm ngặt. Thực nghiệm tích hợp cho thấy mô hình có khả năng liên kết chéo dữ liệu giữa nhật ký xác thực SSH và nhật ký truy cập web để trích xuất được các chỉ dấu xâm nhập (IoC) khớp với kịch bản thử nghiệm, đồng thời giữ nguyên khả năng chuyển đổi linh hoạt sang mô hình giả lập cục bộ hoặc nút GPU tự vận hành. Kết quả benchmark LogHub bổ sung cũng chỉ ra sự phân vai hợp lý: nên ưu tiên tắt chế độ suy luận cho lọc nhị phân tốc độ cao và chỉ cân nhắc bật suy luận khi cần tổng hợp ngữ cảnh sự cố đa nguồn.
+  \item \textbf{Giám sát thời gian thực và kiểm chứng nhiều tầng:} Hoàn thiện bảng điều khiển web cập nhật luồng log và sự cố tức thời qua Server-Sent Events (SSE), tích hợp cảnh báo webhook cho sự cố nghiêm trọng, đồng thời kiểm chứng chức năng ở mức đơn vị (108 ca Vitest), tích hợp cục bộ (12 bước) và triển khai cơ bản trên AWS (7 hạng mục qua CloudFront).
 \end{enumerate}
 
 %------------------------------------------------------------------------------
@@ -20,18 +20,18 @@
 
 Bên cạnh những kết quả đạt được, hệ thống vẫn còn một số hạn chế về quy mô và tự động hóa vận hành:
 \begin{itemize}
-  \item \textbf{Mô hình giám sát đơn nút:} Hệ thống hiện chỉ thu thập và lưu trữ sự cố cục bộ cho một máy chủ duy nhất bằng SQLite và khóa đồng bộ trong bộ nhớ, chưa hỗ trợ giám sát tập trung nhiều máy chủ vệ tinh hoặc chạy đa bản sao backend. Mỗi lượt phân tích chỉ gửi 50 dòng mới nhất, nên khi log vượt khoảng 1,67\,dòng/giây sẽ có phần không được mô hình phân tích (xem phần khả năng mở rộng ở Chương~\ref{sec:design}).
-  \item \textbf{Chưa tự động hóa hoàn toàn tác vụ bảo trì:} Kịch bản sao lưu cơ sở dữ liệu lên Amazon S3 (\code{backup.sh}) và hàm dọn dẹp bản ghi quá hạn (\code{RETENTION_DAYS}) đã được xây dựng nhưng chưa lập lịch thực thi định kỳ; quy trình diễn tập khôi phục dữ liệu và xác nhận nhận email cảnh báo qua Amazon SNS chưa được kiểm chứng đầy đủ.
-  \item \textbf{Phòng vệ lớp biên và phân quyền truy cập:} Điểm cuối CloudFront công khai hiện dựa vào mã xác thực vận hành duy nhất và giới hạn tần suất, chưa tích hợp tường lửa ứng dụng web (AWS WAF), danh sách cho phép IP hay phân quyền nhiều vai trò người dùng.
-  \item \textbf{Khả năng truy vết lập luận và kiểm thử giao diện:} Chuỗi suy luận trung gian (\code{reasoning_content}) từ DeepSeek chưa được lưu trữ để người vận hành đối chiếu; giao diện mới chỉ hỗ trợ lọc trên 25 sự cố gần nhất và chưa có bộ kiểm thử tự động hóa thao tác trình duyệt cũng như kiểm thử chịu tải.
+  \item \textbf{Mô hình giám sát đơn nút:} Hệ thống hiện chỉ thu thập và lưu trữ sự cố cục bộ cho một máy chủ duy nhất bằng SQLite và khóa đồng bộ trong bộ nhớ, chưa hỗ trợ giám sát tập trung nhiều máy chủ vệ tinh hoặc chạy đa bản sao backend. Với cấu hình mặc định mỗi lượt phân tích chỉ gửi 50 dòng mới nhất, khi lưu lượng log vượt khoảng 1,67\,dòng/giây sẽ có phần dữ liệu không được mô hình phân tích (xem mục~\ref{sec:scaling}).
+  \item \textbf{Chưa tự động hóa hoàn toàn tác vụ bảo trì:} Kịch bản sao lưu cơ sở dữ liệu lên Amazon S3 và chức năng dọn dẹp bản ghi quá hạn đã được xây dựng nhưng chưa lập lịch thực thi định kỳ; quy trình diễn tập khôi phục dữ liệu và xác nhận nhận email cảnh báo qua Amazon SNS chưa được kiểm chứng đầy đủ.
+  \item \textbf{Phòng vệ lớp biên và phân quyền truy cập:} Điểm truy cập CloudFront công khai hiện dựa vào mã xác thực vận hành duy nhất và giới hạn tần suất, chưa tích hợp tường lửa ứng dụng web (AWS WAF), danh sách cho phép IP hay phân quyền nhiều vai trò người dùng.
+  \item \textbf{Đánh đổi về khả năng giải thích và phạm vi hiển thị:} Theo thiết kế hiện tại, chuỗi suy luận trung gian từ DeepSeek không được lưu để tối ưu dung lượng và hạn chế lộ dữ liệu thô, nên người vận hành chưa thể truy vết lập luận chi tiết; đồng thời giao diện mới lọc trực tiếp trên 25 sự cố gần nhất.
 \end{itemize}
 
 %------------------------------------------------------------------------------
 \subsection{Hướng phát triển}
 
-Để nâng cao tính sẵn sàng, khả năng mở rộng và độ tin cậy trong môi trường vận hành thực tế, đề tài có thể được phát triển theo bốn hướng chính (Bảng~\ref{tab:future-work}):
+Để nâng cao tính sẵn sàng, khả năng mở rộng và độ tin cậy trong môi trường vận hành thực tế, đề tài có thể được phát triển theo bốn hướng chính (Bảng~\ref{tab:future-work}).
 
-\begin{table}[h!]
+\begin{table}[htbp]
 \centering
 \caption{Định hướng phát triển và mở rộng hệ thống Cloud Sentinel}
 \label{tab:future-work}
@@ -40,10 +40,10 @@ Bên cạnh những kết quả đạt được, hệ thống vẫn còn một s
 \toprule
 \textbf{Hướng phát triển} & \textbf{Giải pháp kỹ thuật đề xuất} \\
 \midrule
-Hoàn thiện tự động hóa vận hành và bảo vệ biên & Lập lịch chạy tự động tác vụ sao lưu SQLite lên S3 bằng \code{systemd} timer kèm diễn tập khôi phục; kích hoạt lịch dọn dẹp dữ liệu cũ; bổ sung AWS WAF (Managed Rules, giới hạn theo vùng/IP) trước CloudFront và tích hợp xác thực OAuth2/OIDC. \\
-Mở rộng sang kiến trúc đa nút (Multi-host) & Tách bộ đọc và làm sạch log thành agent nhẹ cài đặt trên nhiều máy chủ, gửi sự kiện log về trung tâm qua hàng đợi tin nhắn (Amazon SQS hoặc Kinesis Data Streams) và chuyển kho lưu trữ sang cơ sở dữ liệu quản lý (Amazon RDS PostgreSQL) để hỗ trợ cân bằng tải đa bản sao. \\
-Nâng cao năng lực phân tích AI và phản ứng có kiểm soát & Lưu trữ tùy chọn trường \code{reasoning_content} để tăng tính giải thích cho chuyên viên bảo mật; xây dựng bộ dữ liệu log chuẩn để đánh giá định lượng độ chính xác phân loại; bổ sung quy trình phản ứng bán tự động có con người phê duyệt (Human-in-the-loop) cho phép chặn IP trực tiếp trên AWS WAF hoặc Security Group. \\
-Hoàn thiện giao diện và kiểm thử hiệu năng & Kết nối bảng sự cố trên giao diện với phân trang phía máy chủ (\code{GET /api/incidents}) để tra cứu toàn bộ lịch sử; bổ sung kiểm thử tự động đầu-cuối trên trình duyệt và kiểm thử chịu tải với lưu lượng log mật độ cao. \\
+Hoàn thiện tự động hóa vận hành và bảo vệ biên & Lập lịch chạy tự động tác vụ sao lưu SQLite (có nén) lên S3 kèm diễn tập khôi phục; kích hoạt lịch dọn dẹp dữ liệu cũ; bổ sung AWS WAF (bộ quy tắc quản lý, giới hạn theo vùng hoặc IP) trước CloudFront và tích hợp xác thực chuẩn OAuth2/OIDC. \\
+Mở rộng sang kiến trúc đa nút (\emph{Multi-host}) & Tách bộ đọc và làm sạch log thành tác nhân nhẹ cài đặt trên nhiều máy chủ, gửi sự kiện log về trung tâm qua hàng đợi tin nhắn (Amazon SQS hoặc Kinesis Data Streams) và chuyển kho lưu trữ sang cơ sở dữ liệu quản lý (Amazon RDS PostgreSQL) để hỗ trợ cân bằng tải đa bản sao. \\
+Nâng cao năng lực phân tích AI và phản ứng có kiểm soát & Triển khai kiến trúc lai gồm bộ tiền lọc quy tắc (regex) trước khi gọi LLM (theo kết luận từ benchmark LogHub) nhằm giảm cảnh báo giả và chi phí API; lưu trữ tùy chọn chuỗi suy luận trung gian để tăng tính giải thích; xây dựng bộ dữ liệu log bảo mật đa lớp chuẩn; bổ sung quy trình phản ứng bán tự động có con người phê duyệt cho phép chặn IP trực tiếp trên AWS WAF hoặc nhóm bảo mật. \\
+Hoàn thiện giao diện và kiểm thử hiệu năng & Kết nối bảng sự cố trên giao diện với cơ chế phân trang phía máy chủ để tra cứu toàn bộ lịch sử; bổ sung kiểm thử tự động đầu-cuối trên trình duyệt và kiểm thử chịu tải với lưu lượng log mật độ cao. \\
 \bottomrule
 \end{tabularx}
 \end{table}

@@ -1,0 +1,117 @@
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\appendix
+\renewcommand*{\thesection}{\Alph{section}}
+\renewcommand*{\thesubsection}{\Alph{section}.\arabic{subsection}}
+\renewcommand*{\thetable}{\Alph{section}.\arabic{table}}
+\setcounter{section}{0}
+\setcounter{table}{0}
+\section{Chi tiết cấu hình và bảng kiểm chứng}
+\label{app:details}
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+Phụ lục này tổng hợp các bảng tra cứu kỹ thuật chi tiết được tách khỏi phần nội dung chính nhằm giữ văn phong học thuật súc tích, đồng thời đảm bảo khả năng đối chiếu khi kiểm thử và vận hành.
+
+%------------------------------------------------------------------------------
+\subsection{Cấu trúc chi tiết bảng sự cố SQLite}
+
+Bảng~\ref{tab:db-schema} mô tả các trường của bảng lưu trữ sự cố chính trong SQLite (chế độ WAL), đi kèm ba chỉ mục trên thời điểm ghi nhận, mức độ nghiêm trọng và mã băm cửa sổ log để tối ưu truy vấn lọc và chống trùng lặp.
+
+\begin{table}[htbp]
+\centering
+\caption{Cấu trúc bảng lưu trữ sự cố trong cơ sở dữ liệu SQLite}
+\label{tab:db-schema}
+\footnotesize
+\begin{tabularx}{\textwidth}{L{3.8cm} L{2.4cm} X}
+\toprule
+\textbf{Tên cột} & \textbf{Kiểu dữ liệu} & \textbf{Mô tả} \\
+\midrule
+\code{id} & \code{INTEGER PK} & Khóa chính tự tăng định danh duy nhất cho mỗi sự cố. \\
+\code{timestamp} & \code{TEXT} & Thời điểm ghi nhận sự cố theo chuẩn ISO-8601. \\
+\code{window_hash} & \code{TEXT} & Mã băm SHA-256 của cửa sổ log đã làm sạch dùng để chống trùng lặp. \\
+\code{threat_category} & \code{TEXT} & Nhóm mối đe dọa được LLM phân loại. \\
+\code{severity} & \code{TEXT} & Mức độ nghiêm trọng (LOW, MEDIUM, HIGH, CRITICAL). \\
+\code{summary} & \code{TEXT} & Tóm tắt diễn biến sự cố do mô hình sinh ra. \\
+\code{iocs_json} & \code{TEXT} & Mảng JSON chứa các chỉ dấu xâm nhập (địa chỉ IP nguồn, tài khoản, đường dẫn). \\
+\code{mitigation_json} & \code{TEXT} & Mảng JSON chứa các biện pháp khắc phục được đề xuất. \\
+\code{latency_ms} & \code{INTEGER} & Độ trễ suy luận của mô hình LLM tính bằng mili-giây. \\
+\code{raw_sanitized_logs} & \code{TEXT} & Nội dung cửa sổ log đã loại bỏ dữ liệu nhạy cảm làm bằng chứng đối chiếu. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+%------------------------------------------------------------------------------
+\subsection{Danh sách đầy đủ các điểm cuối API}
+
+Bảng~\ref{tab:api-design} liệt kê các nhóm điểm cuối REST và SSE do Cloud Sentinel backend (xây dựng trên Hono 4 \cite{hono}) cung cấp trên cùng một nguồn gốc với giao diện tĩnh.
+
+\begin{table}[htbp]
+\centering
+\caption{Danh sách các điểm cuối API và luồng dữ liệu của Cloud Sentinel}
+\label{tab:api-design}
+\footnotesize
+\begin{tabularx}{\textwidth}{L{4.6cm} L{1.8cm} X}
+\toprule
+\textbf{Điểm cuối} & \textbf{Xác thực} & \textbf{Chức năng} \\
+\midrule
+\code{GET /}, \code{/healthz}, \code{/readyz}, \code{/api} & Công khai & Phục vụ giao diện bảng điều khiển tĩnh, kiểm tra trạng thái sống và sẵn sàng của cơ sở dữ liệu và LLM. \\
+\code{POST / DELETE /api/session} & Công khai & Đăng nhập bằng mã vận hành để thiết lập hoặc hủy cookie phiên (giới hạn 10 lượt/phút). \\
+\code{GET /api/dashboard}, \code{/api/incidents} & Bắt buộc & Trả về siêu dữ liệu máy chủ, danh sách sự cố và dữ liệu điều tra IoC có hỗ trợ lọc và tìm kiếm. \\
+\code{GET /api/llm/status} & Bắt buộc & Kiểm tra khả năng kết nối tới DeepSeek API, tên mô hình, trạng thái suy luận và độ trễ (lưu đệm 15\,giây). \\
+\code{POST /api/triage/trigger} & Bắt buộc & Kích hoạt phân tích thủ công ngay lập tức (bỏ qua kiểm tra trùng lặp, giới hạn 6 lượt/phút). \\
+\code{GET /api/logs/status}, \code{/api/logs/recent} & Bắt buộc & Truy vấn trạng thái bộ đọc log, kích thước hàng đợi và các dòng log đã làm sạch gần nhất. \\
+\code{GET /api/stream}, \code{/api/logs/stream} & Bắt buộc & Kênh SSE đẩy sự kiện sự cố mới, dòng log trực tiếp và tín hiệu giữ kết nối mỗi 15\,giây. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+%------------------------------------------------------------------------------
+\subsection{Danh sách 11 tệp kiểm thử tự động Vitest}
+
+Bảng~\ref{tab:unit-tests} trình bày chi tiết phân bổ 108 kịch bản kiểm thử đơn vị và tích hợp chạy bằng Vitest 5.0.5 \cite{vitest} với tổng thời gian thực thi khoảng 0,93\,giây (928\,ms).
+
+\begin{table}[htbp]
+\centering
+\caption{Tổng hợp kết quả bộ kiểm thử đơn vị và tích hợp với Vitest}
+\label{tab:unit-tests}
+\footnotesize
+\begin{tabularx}{\textwidth}{L{3.7cm} R{1.6cm} R{1.8cm} X}
+\toprule
+\textbf{Tệp kiểm thử} & \textbf{Số ca} & \textbf{Thời gian} & \textbf{Phạm vi kiểm chứng} \\
+\midrule
+\code{api.test.ts} & 24/24 & 351\,ms & Định tuyến HTTP, xác thực phiên, giới hạn tần suất, luồng SSE, tệp tĩnh. \\
+\code{collector.test.ts} & 20/20 & 107\,ms & Đọc cuối tệp, xoay vòng log, làm sạch dữ liệu nhạy cảm, mã băm. \\
+\code{llmClient.test.ts} & 12/12 & 41\,ms & Chế độ JSON của DeepSeek, cờ suy luận, cơ chế thử lại và lưu đệm trạng thái. \\
+\code{config.test.ts} & 11/11 & 13\,ms & Giá trị mặc định Zod, quy tắc độ dài mã xác thực ở môi trường vận hành. \\
+\code{schema.test.ts} & 8/8 & 12\,ms & Ràng buộc lược đồ đầu ra LLM và danh sách giá trị liệt kê. \\
+\code{logStream.test.ts} & 7/7 & 75\,ms & Đọc tăng dần, bộ đệm vòng, gom lô và hoàn trả hàng đợi khi lỗi. \\
+\code{schema.db.test.ts} & 6/6 & 111\,ms & Thao tác lưu trữ, truy vấn lọc và dọn dẹp dữ liệu SQLite WAL. \\
+\code{triage.test.ts} & 6/6 & 108\,ms & Cơ chế \emph{single-flight}, chống trùng lặp và giãn cách phân tích. \\
+\code{telemetry.test.ts} & 5/5 & 45\,ms & Truy vấn AWS IMDSv2, OCI IMDSv2 và giá trị dự phòng cục bộ. \\
+\code{webhook.test.ts} & 5/5 & 24\,ms & Định dạng gói tin cảnh báo Discord/Slack cho mức nghiêm trọng cao. \\
+\code{logNodeClient.test.ts} & 4/4 & 41\,ms & Giao tiếp kiểm soát trạng thái và kịch bản với nút sinh log. \\
+\midrule
+\textbf{Tổng cộng} & \textbf{108/108} & \textbf{928\,ms} & \textbf{Toàn bộ 11 tệp đều đạt, không có ca kiểm thử lỗi} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+%------------------------------------------------------------------------------
+\subsection{Bộ biểu thức chính quy dùng trong LLM Benchmark}
+
+Bảng~\ref{tab:keyword-regex} ghi lại đầy đủ ba biểu thức chính quy không phân biệt hoa thường (\emph{case-insensitive}) dùng cho phương pháp đối chứng \emph{keyword} trong mục~\ref{sec:llm-benchmark}.
+
+\begin{table}[htbp]
+\centering
+\caption{Các biểu thức chính quy từ khóa lỗi dùng làm phương pháp đối chứng trên LogHub}
+\label{tab:keyword-regex}
+\footnotesize
+\begin{tabularx}{\textwidth}{L{2.8cm} X}
+\toprule
+\textbf{Bộ dữ liệu} & \textbf{Biểu thức chính quy (không phân biệt hoa thường)} \\
+\midrule
+HDFS\_v1 & \code{Exception|ERROR|WARN|fail|retry|timeout|timed out|corrupt|checksum|Bad|abort|Broken|refused|unable} \\
+BGL & \code{FATAL|ERROR|fail|exception|timeout|TLB|parity|machine check|unable|refused|corrupt} \\
+Thunderbird & \code{FATAL|ERROR|fail|exception|timeout|unable|refused|corrupt|out of|denied|error} \\
+\bottomrule
+\end{tabularx}
+\end{table}
