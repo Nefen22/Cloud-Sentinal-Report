@@ -118,7 +118,7 @@ tương ứng tối đa $86.400 / 30 = 2.880$ lượt gọi LLM tự động m�
 Khi nhu cầu giám sát vượt khỏi một cặp nhật ký đơn lẻ, kiến trúc Cloud Sentinel có thể mở rộng theo hai cấp độ:
 \begin{itemize}
   \item \textbf{Nhiều dịch vụ trên cùng một máy chủ:} Bổ sung thêm các nguồn log (như máy chủ ứng dụng, cơ sở dữ liệu hoặc dịch vụ chứa container) vào cùng tiến trình thu thập thông qua cấu hình đường dẫn và chuẩn hóa trường nguồn trước khi đưa vào bộ lọc làm sạch. Khi lượng log tăng cao, cần kết hợp bộ lọc quy tắc để chỉ gửi những dòng đáng ngờ sang LLM nhằm giữ ổn định chi phí API và tránh tràn cửa sổ ngữ cảnh.
-  \item \textbf{Nhiều dịch vụ phân tán trên nhiều máy chủ:} Tách thành phần đọc và làm sạch thành tác nhân gọn nhẹ cài đặt trên từng nút, đẩy dữ liệu về hàng đợi tin nhắn quản lý (như Amazon SQS) để nhiều tiến trình phân tích tiêu thụ song song và ghi nhận vào cơ sở dữ liệu tập trung (như Amazon RDS). Ở cấp độ này, các trạng thái cục bộ trong bộ nhớ (cơ sở dữ liệu SQLite, khóa thực thi đơn luồng và bộ đếm giới hạn tần suất) được thay thế bằng cơ chế điều phối phân tán.
+  \item \textbf{Nhiều dịch vụ phân tán trên nhiều máy chủ:} Tách thành phần đọc và làm sạch thành tác nhân gọn nhẹ cài đặt trên từng nút, đẩy dữ liệu về một nền tảng truyền dữ liệu (Apache Kafka trên Amazon MSK) để nhiều tiến trình phân tích tiêu thụ song song và ghi nhận vào cơ sở dữ liệu tập trung (Amazon RDS PostgreSQL). Ở cấp độ này, các trạng thái cục bộ trong bộ nhớ (cơ sở dữ liệu SQLite, khóa thực thi đơn luồng và bộ đếm giới hạn tần suất) được thay thế bằng cơ chế điều phối phân tán.
 \end{itemize}
 
 Bảng~\ref{tab:scaling} tóm tắt các phương án mở rộng theo từng mức tải cùng những đánh đổi kỹ thuật tương ứng.
@@ -135,7 +135,7 @@ Bảng~\ref{tab:scaling} tóm tắt các phương án mở rộng theo từng m�
 Điều chỉnh cấu hình & Mở rộng kích thước cửa sổ gửi LLM (tối đa 500 dòng, đồng thời nâng bộ đệm vòng tương ứng) hoặc giảm khoảng giãn cách giữa hai lượt gọi. Cửa sổ 500 dòng mỗi 30\,giây xử lý được khoảng 16,7\,dòng/giây. & Tăng lượng token mỗi lượt hoặc tần suất gọi, kéo theo chi phí API và độ trễ cao hơn. \\
 Lọc và gộp trước khi gọi LLM & Áp dụng bộ tiền lọc quy tắc và gộp các dòng lặp lại theo địa chỉ IP hoặc mẫu lỗi, chỉ gửi bản tóm lược cho mô hình. & Cần phát triển thêm bộ tiền xử lý; có thể lược bớt chi tiết hiếm gặp. \\
 Mở rộng dọc (\emph{vertical}) & Nâng cấu hình máy chủ EC2 lên dòng lớn hơn thông qua biến hạ tầng. & Tăng chi phí hạ tầng nhưng không tháo gỡ được giới hạn do chu kỳ gọi LLM. \\
-Mở rộng ngang (\emph{horizontal}) & Tác nhân trên nhiều máy chủ gửi sự kiện qua Amazon SQS, nhiều worker gọi LLM song song và lưu trữ vào Amazon RDS. & Phải chuyển đổi các trạng thái cục bộ (SQLite, khóa đồng bộ, bộ đệm sự kiện) sang kiến trúc phân tán. \\
+Mở rộng ngang (\emph{horizontal}) & Tác nhân trên nhiều máy chủ gửi log vào Apache Kafka, Spark Structured Streaming tiền lọc, nhiều worker gọi LLM song song và lưu trữ vào Amazon RDS. Thiết kế chi tiết ở Chương~\ref{sec:cloud-native}. & Phải chuyển đổi các trạng thái cục bộ (SQLite, khóa đồng bộ, bộ đệm sự kiện) sang kiến trúc phân tán. \\
 \bottomrule
 \end{tabularx}
 \end{table}

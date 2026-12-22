@@ -93,9 +93,14 @@
 \makeatletter
 \renewcommand*{\@seccntformat}[1]{\csname the#1\endcsname\csname punct@#1\endcsname\quad}
 \newcommand*{\punct@section}{.}
+\newcommand*{\punct@subsection}{.}
+\newcommand*{\punct@subsubsection}{.}
+% \ref tới mục con in kèm số chương, ví dụ "IV.9"
+\renewcommand*{\p@subsection}{\thesection.}
+\renewcommand*{\p@subsubsection}{\thesection.}
 \makeatother
-\renewcommand*{\thesubsection}{\arabic{subsection}.}
-\renewcommand*{\thesubsubsection}{\arabic{subsection}.\arabic{subsubsection}.}
+\renewcommand*{\thesubsection}{\arabic{subsection}}
+\renewcommand*{\thesubsubsection}{\arabic{subsection}.\arabic{subsubsection}}
 %------------------------- code -------------------------%
 \usepackage{listings}
 \lstdefinelanguage{TypeScript}{
