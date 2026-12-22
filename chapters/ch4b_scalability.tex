@@ -1,0 +1,308 @@
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Thiết kế mở rộng theo hướng Cloud-Native}
+\label{sec:cloud-native}
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+Phần~\ref{sec:design} mô tả Cloud Sentinel ở dạng một tiến trình duy nhất trên một máy ảo EC2, phù hợp cho một người vận hành giám sát một máy chủ. Mục này trình bày thiết kế mở rộng để hệ thống đáp ứng \textbf{hàng ngàn người dùng truy cập đồng thời} và \textbf{dữ liệu đổ về liên tục} từ ba nguồn: tác nhân gửi log theo luồng (\emph{data stream}), thiết bị gửi qua MQTT và các bộ dữ liệu log được nạp mới (\emph{dataset import}). Đây là thiết kế hướng tới; các con số năng lực trong mục này là ước tính dựa trên giả định nêu rõ và cần được kiểm chứng bằng kế hoạch thử tải ở Mục~\ref{sec:loadtest-plan}.
+
+%------------------------------------------------------------------------------
+\subsection{Mục tiêu và yêu cầu phi chức năng}
+
+\begin{table}[htbp]
+\centering
+\caption{Mục tiêu năng lực của thiết kế mở rộng}
+\label{tab:scale-targets}
+\footnotesize
+\begin{tabularx}{\textwidth}{L{4.6cm} L{3.4cm} X}
+\toprule
+\textbf{Chỉ tiêu} & \textbf{Mục tiêu} & \textbf{Ghi chú} \\
+\midrule
+Người dùng dashboard đồng thời & 5.000 & Mỗi người giữ một kết nối SSE và gọi REST định kỳ \\
+Số máy chủ gửi log & 1.000 & Mỗi máy trung bình 10 dòng/giây, đỉnh 100 dòng/giây \\
+Thông lượng thu nhận & 10.000 dòng/giây (đỉnh 50.000) & Khoảng 1\,MB/giây với 102\,byte/dòng \\
+Độ trễ API (p95) & < 300\,ms & Các điểm cuối đọc \code{/api/dashboard}, \code{/api/incidents} \\
+Độ trễ đẩy sự cố tới trình duyệt (p95) & < 2\,giây & Tính từ lúc sự cố được ghi đến lúc hiện trên SSE \\
+Độ trễ tiêu thụ Kafka (\emph{consumer lag}) & < 30\,giây & Ở tải trung bình; được phép tăng tạm thời khi đột biến \\
+Tỷ lệ lỗi & < 1\% & HTTP 5xx và kết nối SSE bị rớt \\
+Sẵn sàng & 99,9\% & Chịu được mất một vùng sẵn sàng (AZ) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+%------------------------------------------------------------------------------
+\subsection{Điểm nghẽn của kiến trúc hiện tại}
+
+Kiến trúc một tiến trình giữ nhiều trạng thái trong bộ nhớ, vì vậy không thể chỉ chạy thêm bản sao phía sau bộ cân bằng tải. Bảng~\ref{tab:bottlenecks} liệt kê từng điểm nghẽn và hướng xử lý.
+
+\begin{table}[htbp]
+\centering
+\caption{Điểm nghẽn khi mở rộng và hướng xử lý}
+\label{tab:bottlenecks}
+\footnotesize
+\begin{tabularx}{\textwidth}{L{3.6cm} X L{4.6cm}}
+\toprule
+\textbf{Thành phần hiện tại} & \textbf{Vấn đề khi tăng tải} & \textbf{Hướng xử lý} \\
+\midrule
+Một tiến trình trên EC2 t3.micro & 2 vCPU, 1\,GiB RAM; mọi chức năng (đọc log, gọi LLM, phục vụ web) tranh chấp cùng tài nguyên và cùng điểm lỗi & Tách thành các dịch vụ không trạng thái, chạy container trên Kubernetes \\
+SQLite (WAL) trên đĩa cục bộ & Chỉ một tiến trình ghi tại một thời điểm; không chia sẻ được giữa nhiều bản sao & Amazon RDS for PostgreSQL, có bản sao đọc \\
+Bus sự kiện SSE trong bộ nhớ & Sự cố phát sinh ở bản sao A không tới người dùng đang nối vào bản sao B & Redis Pub/Sub làm kênh phát chung \\
+Bộ giới hạn tần suất dạng \code{Map} trong bộ nhớ & Mỗi bản sao đếm riêng, giới hạn bị nhân theo số bản sao & Đếm tập trung trên Redis \\
+Khóa \emph{single-flight} và giãn cách 30\,giây & Toàn hệ thống chỉ có một lượt gọi LLM mỗi 30\,giây ($\approx$1,67 dòng/giây) & Hàng đợi tác vụ, nhiều worker, giới hạn tần suất toàn cục \\
+Bộ đọc tệp log cục bộ & Chỉ đọc được log của chính máy chạy backend & Tác nhân nhẹ trên từng máy, đẩy log vào Kafka \\
+Một mã xác thực vận hành dùng chung & Không phân biệt người dùng, không phân quyền & Amazon Cognito (OIDC), phiên JWT không trạng thái \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+%------------------------------------------------------------------------------
+\subsection{Kiến trúc mục tiêu}
+
+Thiết kế tách hệ thống thành hai đường xử lý độc lập để mở rộng riêng rẽ (Hình~\ref{fig:cloud-native-arch}):
+\begin{itemize}
+  \item \textbf{Đường ghi (\emph{ingest path}):} log từ ba nguồn đi vào Apache Kafka, được Spark Structured Streaming làm sạch, chống trùng, gom cửa sổ và tiền lọc, sau đó các worker phân loại gọi LLM và ghi sự cố.
+  \item \textbf{Đường đọc (\emph{serving path}):} người dùng truy cập qua CloudFront và Application Load Balancer tới các bản sao API không trạng thái; dữ liệu đọc từ PostgreSQL và bộ đệm Redis, sự cố mới được đẩy qua Redis Pub/Sub tới mọi kết nối SSE.
+\end{itemize}
+Hai đường chỉ gặp nhau ở cơ sở dữ liệu và kênh Pub/Sub, nên lượng người xem tăng không làm chậm việc thu nhận log và ngược lại.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  font=\sffamily\scriptsize,
+  box/.style={draw, rounded corners=2pt, align=center, minimum height=9mm, minimum width=27mm, fill=white},
+  src/.style={box, fill=gray!10},
+  kfk/.style={box, fill=orange!15},
+  cmp/.style={box, fill=blue!8},
+  dat/.style={box, fill=green!10},
+  arr/.style={-{Stealth[length=2mm]}, thick},
+  lbl/.style={font=\ttfamily\tiny, fill=white, inner sep=1pt},
+  grp/.style={draw, dashed, rounded corners=4pt, inner sep=3mm}
+]
+% --- serving path (top row)
+\node[src] (user) at (0,7.2)    {5.000 người dùng\\dashboard};
+\node[box] (cf)   at (3.8,7.2)  {CloudFront\\+ WAF};
+\node[box] (alb)  at (7.6,7.2)  {Application\\Load Balancer};
+\node[cmp] (api)  at (12.0,7.2) {API + SSE pods\\(Hono, HPA 3--30)};
+\node[dat] (redis) at (16.2,7.2) {ElastiCache Redis\\(Pub/Sub, cache,\\giới hạn tần suất)};
+
+% --- data
+\node[dat] (pg)   at (16.2,3.6) {RDS PostgreSQL\\(ghi + bản sao đọc)};
+\node[box, fill=red!8] (llm) at (16.2,0) {DeepSeek API\\(LLM)};
+
+% --- ingest path
+\node[src] (agent) at (0,3.6) {Tác nhân trên\\1.000 máy chủ};
+\node[src] (iot)   at (0,1.8) {Thiết bị / dịch vụ\\gửi MQTT};
+\node[src] (ds)    at (0,0)   {Bộ dữ liệu mới\\(HDFS, BGL, \ldots)};
+\node[cmp] (gw)    at (3.8,3.6) {Ingest Gateway\\(HTTPS, mTLS)};
+\node[cmp] (mqtt)  at (3.8,1.8) {MQTT broker\\(EMQX, 3 nút)};
+\node[cmp] (imp)   at (3.8,0)   {S3 + Import Job\\(Spark batch)};
+\node[kfk, minimum height=45mm] (kafka) at (7.6,1.8) {Apache Kafka\\(Amazon MSK)\\3 broker / 3 AZ};
+\node[cmp, minimum height=14mm] (spark) at (12.0,3.6) {Spark Structured Streaming\\làm sạch, chống trùng,\\gom cửa sổ, tiền lọc};
+\node[cmp] (wrk)   at (12.0,0) {Triage workers\\(KEDA theo lag)};
+
+% --- serving edges
+\draw[arr] (user) -- (cf);
+\draw[arr] (cf) -- (alb);
+\draw[arr] (alb) -- (api);
+\draw[arr] (api) -- node[above, font=\sffamily\tiny]{Pub/Sub, cache} (redis);
+\draw[arr] (api.south east) -- node[pos=0.35, above right, font=\sffamily\tiny, inner sep=1pt]{truy vấn} (pg.north west);
+\draw[arr] (pg) -- node[right, font=\sffamily\tiny]{thông báo sự cố} (redis);
+
+% --- ingest edges
+\draw[arr] (agent) -- (gw);
+\draw[arr] (iot) -- (mqtt);
+\draw[arr] (ds) -- (imp);
+\draw[arr] (gw.east) -- (gw.east -| kafka.west);
+\draw[arr] (mqtt) -- node[above, font=\sffamily\tiny]{bridge} (mqtt.east -| kafka.west);
+\draw[arr] (imp.east) -- (imp.east -| kafka.west);
+\draw[arr] ([yshift=2.5mm]spark.west -| kafka.east) -- node[lbl, above=1pt]{logs.raw} ([yshift=2.5mm]spark.west);
+\draw[arr] ([yshift=-2.5mm]spark.west) -- node[lbl, below=1pt]{triage.jobs} ([yshift=-2.5mm]spark.west -| kafka.east);
+\draw[arr] (wrk.west -| kafka.east) -- node[lbl, above=1pt]{triage.jobs} (wrk.west);
+\draw[arr] (wrk) -- (llm);
+\draw[arr] (wrk.north east) -- node[pos=0.45, below right, font=\sffamily\tiny, inner sep=1pt]{ghi sự cố} (pg.south west);
+
+% --- groups
+\begin{scope}[on background layer]
+  \node[grp, draw=blue!60, fit=(cf)(alb)(api), label={[font=\sffamily\scriptsize\bfseries, text=blue!60!black]above:Đường đọc (serving path)}] {};
+  \node[grp, fit=(gw)(mqtt)(imp)(kafka)(spark)(wrk), label={[font=\sffamily\scriptsize\bfseries]below:Đường ghi (ingest path)}] {};
+\end{scope}
+\end{tikzpicture}%
+}
+\caption{Kiến trúc Cloud-Native mục tiêu của Cloud Sentinel: đường ghi qua Kafka và Spark tách khỏi đường đọc phục vụ người dùng}
+\label{fig:cloud-native-arch}
+\end{figure}
+
+Toàn bộ dịch vụ ứng dụng (Ingest Gateway, API, Triage worker, Spark executor, EMQX) được đóng gói thành container và chạy trên Amazon EKS trải trên ba vùng sẵn sàng. Kafka và PostgreSQL dùng dịch vụ được quản lý (Amazon MSK, Amazon RDS) để giảm công vận hành; Mục~\ref{sec:kafka-spark-deploy} so sánh phương án tự triển khai trên nhiều máy ảo hoặc container.
+
+%------------------------------------------------------------------------------
+\subsection{Thiết kế đường ghi: thu nhận dữ liệu liên tục}
+
+\subsubsection{Ba nguồn dữ liệu vào}
+\begin{itemize}
+  \item \textbf{Luồng từ tác nhân:} bộ đọc và làm sạch hiện có được tách thành tác nhân nhẹ trên từng máy. Tác nhân vẫn chỉ đọc, làm sạch dữ liệu nhạy cảm ngay tại máy, gom 1\,giây hoặc 500 dòng thành một gói, nén gzip và gửi qua HTTPS (xác thực mTLS theo từng máy) tới Ingest Gateway. Gateway không trạng thái, chỉ kiểm tra danh tính và ghi vào Kafka, nên mở rộng ngang theo CPU.
+  \item \textbf{MQTT:} thiết bị hoặc dịch vụ không cài được tác nhân gửi log lên cụm EMQX theo chủ đề \texttt{sentinel/\allowbreak\textless tenant\textgreater/\allowbreak\textless host\textgreater/\allowbreak logs} với QoS~1 (đảm bảo nhận ít nhất một lần). Cầu nối Kafka của EMQX chuyển thông điệp vào chủ đề \code{logs.raw}. Có thể thay EMQX bằng AWS IoT Core kèm quy tắc chuyển tiếp sang MSK nếu muốn dùng dịch vụ được quản lý.
+  \item \textbf{Nạp bộ dữ liệu mới:} người vận hành tải tệp lên Amazon S3 qua URL ký sẵn (\emph{presigned URL}). Sự kiện S3 kích hoạt một tác vụ Spark batch đọc tệp, chuẩn hóa về cùng lược đồ, làm sạch và phát lại vào \code{logs.raw} với tốc độ giới hạn để không lấn át luồng thời gian thực. Các bộ dữ liệu HDFS, BGL và Thunderbird \cite{hf-hdfs,hf-bgl,hf-thunderbird} dùng trong phần đánh giá được nạp theo cách này.
+\end{itemize}
+
+Mọi bản ghi đi vào Kafka theo cùng một lược đồ: \code{tenant_id}, \code{host_id}, \code{source} (\code{auth}, \code{access}, \code{mqtt}, \code{dataset}), \code{ts}, \code{line} đã làm sạch và \code{ingest_id} để chống trùng.
+
+\subsubsection{Thiết kế chủ đề Kafka}
+
+\begin{table}[htbp]
+\centering
+\caption{Các chủ đề Kafka}
+\label{tab:kafka-topics}
+\footnotesize
+\begin{tabularx}{\textwidth}{L{2.4cm} L{2.2cm} R{1.4cm} L{2.0cm} X}
+\toprule
+\textbf{Chủ đề} & \textbf{Khóa phân vùng} & \textbf{Phân vùng} & \textbf{Lưu giữ} & \textbf{Vai trò} \\
+\midrule
+\code{logs.raw} & \code{host_id} & 24 & 3 ngày & Log đã làm sạch từ mọi nguồn; giữ thứ tự theo từng máy \\
+\code{triage.jobs} & \code{host_id} & 12 & 1 ngày & Cửa sổ log đáng ngờ cần LLM phân loại \\
+\code{incidents} & \code{tenant_id} & 6 & 7 ngày & Sự cố đã kiểm định, phục vụ ghi CSDL và webhook \\
+\code{*.dlq} & -- & 3 & 14 ngày & Bản ghi lỗi lược đồ hoặc thất bại sau khi thử lại \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Tất cả chủ đề dùng hệ số nhân bản 3, \code{min.insync.replicas=2} và nhà sản xuất đặt \code{acks=all}, nên mất một broker không mất dữ liệu. Số phân vùng quyết định số consumer song song tối đa trong một nhóm; 24 phân vùng cho \code{logs.raw} để dư khả năng mở rộng gấp đôi so với nhu cầu ước tính ở Mục~\ref{sec:capacity}.
+
+\subsubsection{Xử lý luồng bằng Spark Structured Streaming}
+Spark thay thế logic gom lô và chống trùng đang nằm trong tiến trình backend:
+\begin{enumerate}
+  \item Đọc \code{logs.raw}, loại bản ghi trùng theo \code{ingest_id} trong khoảng watermark 2 phút.
+  \item Gom cửa sổ trượt 30\,giây theo \code{host_id}; tính số lần đăng nhập thất bại, số mã 4xx, số đường dẫn nhạy cảm theo IP nguồn.
+  \item \textbf{Tiền lọc bằng quy tắc:} chỉ cửa sổ vượt ngưỡng (ví dụ trên 5 lần đăng nhập SSH thất bại từ cùng một IP) mới sinh tác vụ phân loại. Đây là bước then chốt vì chi phí và giới hạn tần suất LLM không thể mở rộng tương ứng với lượng log.
+  \item Gộp các dòng lặp lại thành dạng ``mẫu $\times$ số lần'', tính mã băm SHA-256 của cửa sổ và ghi vào \code{triage.jobs}.
+  \item Ghi thống kê tổng hợp theo phút vào PostgreSQL để dashboard hiển thị biểu đồ mà không cần đọc log thô.
+\end{enumerate}
+Trạng thái và điểm kiểm tra (\emph{checkpoint}) của Spark lưu trên S3, nên executor có thể được thêm, bớt hoặc khởi động lại mà không mất tiến độ.
+
+\subsubsection{Worker phân loại và kiểm soát LLM}
+Worker là phần logic \code{triage.ts} và \code{llmClient.ts} hiện có, chuyển thành consumer của \code{triage.jobs}. Ba cơ chế thay cho khóa single-flight cục bộ:
+\begin{itemize}
+  \item \textbf{Giới hạn tần suất toàn cục:} bộ đếm token bucket trên Redis giới hạn tổng số yêu cầu và token mỗi phút gửi tới DeepSeek, dùng chung cho mọi worker.
+  \item \textbf{Ưu tiên:} tác vụ có điểm rủi ro sơ bộ cao (do Spark gán) được xử lý trước; khi quá tải, tác vụ mức thấp được gộp hoặc bỏ qua và ghi nhận là ``chưa phân tích''.
+  \item \textbf{Chống trùng phân tán:} khóa \code{SET NX} trên Redis theo mã băm cửa sổ thay cho khóa trong bộ nhớ.
+\end{itemize}
+Kết quả qua kiểm định Zod được ghi vào chủ đề \code{incidents}; một consumer riêng ghi PostgreSQL (dùng mã băm làm khóa duy nhất để ghi lặp không tạo bản ghi trùng), gửi webhook và phát thông báo lên Redis.
+
+%------------------------------------------------------------------------------
+\subsection{Thiết kế đường đọc: phục vụ hàng ngàn người dùng}
+
+\begin{itemize}
+  \item \textbf{API không trạng thái:} ứng dụng Hono được giữ nguyên các điểm cuối, chỉ thay lớp lưu trữ sang PostgreSQL và bỏ mọi trạng thái cục bộ. Phiên đăng nhập dùng JWT do Amazon Cognito cấp, mọi bản sao đều kiểm tra được mà không cần kho phiên chung.
+  \item \textbf{SSE qua Redis Pub/Sub:} mỗi pod API đăng ký một kênh Redis và phát lại cho các kết nối SSE nó đang giữ. Thay vì đẩy từng dòng log, pod gom thông điệp mỗi 500\,ms, nên số thông điệp mỗi kết nối tối đa 2/giây dù log đổ về nhanh đến đâu. Người dùng chỉ nhận luồng log của máy chủ đang xem.
+  \item \textbf{Bộ đệm:} kết quả \code{/api/dashboard} và trang đầu \code{/api/incidents} được lưu Redis với thời hạn 5\,giây; các truy vấn còn lại đi tới bản sao đọc của PostgreSQL qua RDS Proxy để gom kết nối.
+  \item \textbf{Lớp biên:} CloudFront phục vụ tài nguyên tĩnh, AWS WAF chặn tần suất theo IP thật của người dùng. Thời gian chờ nhàn rỗi của ALB đặt 120\,giây, lớn hơn chu kỳ heartbeat SSE 15\,giây hiện có.
+  \item \textbf{Cơ sở dữ liệu:} bảng sự cố phân vùng theo tháng để dọn dữ liệu cũ bằng cách xóa phân vùng; chỉ mục theo \code{(tenant_id, created_at)} và \code{severity}.
+\end{itemize}
+
+%------------------------------------------------------------------------------
+\subsection{Triển khai Kafka và Spark trên nhiều máy ảo hoặc container}
+\label{sec:kafka-spark-deploy}
+
+Bảng~\ref{tab:deploy-options} so sánh ba phương án triển khai cụm Kafka và Spark.
+
+\begin{table}[htbp]
+\centering
+\caption{Phương án triển khai cụm Kafka và Spark}
+\label{tab:deploy-options}
+\footnotesize
+\begin{tabularx}{\textwidth}{L{3.0cm} X X X}
+\toprule
+& \textbf{A. Nhiều máy ảo EC2} & \textbf{B. Container trên EKS} & \textbf{C. Dịch vụ được quản lý} \\
+\midrule
+Kafka & 3 máy ảo, mỗi máy một broker (chế độ KRaft), đặt ở 3 AZ & Strimzi Operator, 3 pod broker với ổ EBS gắn bền vững & Amazon MSK, 3 broker trên 3 AZ \\
+Spark & 1 máy master, 2--N máy worker (Spark standalone) & Spark Operator, executor là pod, co giãn động & Amazon EMR Serverless \\
+Co giãn & Thủ công hoặc Auto Scaling Group & Tự động theo tải, dùng chung cụm với ứng dụng & Tự động (EMR); MSK mở rộng broker thủ công \\
+Công vận hành & Cao: tự vá lỗi, theo dõi, cân bằng phân vùng & Trung bình & Thấp \\
+Phù hợp & Môi trường thực nghiệm, thử tải & Đội có sẵn Kubernetes & Vận hành thực tế \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Nhóm chọn \textbf{phương án B cho môi trường thử nghiệm} vì cùng một bộ manifest chạy được trên cụm cục bộ (kind, k3s) lẫn EKS, và \textbf{phương án C cho vận hành thực tế}. Ở cả hai, mỗi thành phần có tối thiểu ba bản sao trải trên ba vùng sẵn sàng; luật \emph{pod anti-affinity} buộc các broker Kafka không nằm chung một nút.
+
+%------------------------------------------------------------------------------
+\subsection{Chính sách tự động co giãn}
+
+\begin{table}[htbp]
+\centering
+\caption{Chính sách co giãn từng thành phần}
+\label{tab:autoscale}
+\footnotesize
+\begin{tabularx}{\textwidth}{L{3.0cm} L{2.6cm} X R{1.6cm}}
+\toprule
+\textbf{Thành phần} & \textbf{Cơ chế} & \textbf{Chỉ số kích hoạt} & \textbf{Min--Max} \\
+\midrule
+API + SSE pod & HPA & CPU > 60\% hoặc > 1.500 kết nối SSE/pod & 3--30 \\
+Ingest Gateway & HPA & CPU > 60\% & 2--20 \\
+Triage worker & KEDA & Lag \code{triage.jobs} > 100 tác vụ; trần theo giới hạn LLM & 1--20 \\
+Spark executor & Dynamic allocation & Thời gian xử lý micro-batch > 80\% chu kỳ trigger & 2--16 \\
+EMQX & HPA & Số kết nối > 50.000/nút & 3--9 \\
+Nút EKS & Karpenter & Pod chờ lập lịch & 3--40 \\
+RDS PostgreSQL & Bản sao đọc & CPU bản sao đọc > 70\% & 1--5 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Số worker phân loại có trần cố định vì giới hạn thực tế nằm ở hạn mức của DeepSeek API, không phải ở CPU. Khi lag tăng mà đã chạm trần, hệ thống dựa vào cơ chế ưu tiên và gộp tác vụ ở trên thay vì thêm worker.
+
+%------------------------------------------------------------------------------
+\subsection{Ước tính năng lực}
+\label{sec:capacity}
+
+Các giả định dưới đây là giả định thiết kế, chưa phải số đo; giá trị năng lực mỗi pod sẽ được thay bằng kết quả thử tải.
+
+\textbf{Đường đọc.} Giả định mỗi người dùng gửi trung bình 0,2 yêu cầu REST mỗi giây (làm mới dữ liệu và chuyển trang) và giữ một kết nối SSE:
+\[
+  5.000 \times 0{,}2 = 1.000\ \text{yêu cầu/giây}.
+\]
+Giả định một pod 1\,vCPU xử lý được 300 yêu cầu/giây và giữ 1.500 kết nối SSE, cần $\lceil 1.000/300 \rceil = 4$ pod theo yêu cầu và $\lceil 5.000/1.500 \rceil = 4$ pod theo kết nối. Với dư 50\% và chịu mất một AZ, chọn \textbf{6 pod} ở tải mục tiêu. Nhờ gom 500\,ms, tổng số thông điệp SSE tối đa là $5.000 \times 2 = 10.000$ thông điệp/giây, chia đều cho 6 pod.
+
+\textbf{Đường ghi.} Với 1.000 máy chủ, mỗi máy 10 dòng/giây:
+\[
+  10.000\ \text{dòng/giây} \times 102\ \text{byte} \approx 1{,}0\ \text{MB/giây} \approx 88\ \text{GB/ngày}.
+\]
+Lưu giữ 3 ngày với hệ số nhân bản 3 cần khoảng $88 \times 3 \times 3 \approx 800$\,GB đĩa trên cụm Kafka (chưa nén; nén lz4 thường giảm đáng kể với log văn bản). Thông lượng 1\,MB/giây, đỉnh 5\,MB/giây, nằm thấp hơn nhiều so với năng lực của ba broker cỡ nhỏ.
+
+\textbf{Đường phân loại.} Giả định tiền lọc giữ lại 1\% số cửa sổ, tức với 1.000 máy và cửa sổ 30\,giây có khoảng $1.000/30 \times 1\% \approx 0{,}33$ tác vụ/giây, khoảng 20 lượt gọi LLM mỗi phút. Với độ trễ phản hồi khoảng 10\,giây, cần khoảng 4 worker chạy song song. Lúc bị tấn công diện rộng, tỷ lệ giữ lại có thể tăng lên 10\%, tức khoảng 200 lượt gọi mỗi phút; khi đó hạn mức API là giới hạn và cơ chế ưu tiên quyết định cửa sổ nào được phân tích trước.
+
+%------------------------------------------------------------------------------
+\subsection{Kế hoạch thử tải}
+\label{sec:loadtest-plan}
+
+Mỗi đường xử lý được thử riêng để xác định điểm gãy, sau đó thử kết hợp.
+
+\begin{table}[htbp]
+\centering
+\caption{Kịch bản thử tải}
+\label{tab:loadtest-plan}
+\footnotesize
+\begin{tabularx}{\textwidth}{L{2.8cm} L{2.6cm} X L{3.6cm}}
+\toprule
+\textbf{Kịch bản} & \textbf{Công cụ} & \textbf{Cách tăng tải} & \textbf{Tiêu chí đạt} \\
+\midrule
+Người dùng dashboard & k6 (HTTP + SSE) & 100 $\rightarrow$ 500 $\rightarrow$ 1.000 $\rightarrow$ 5.000 người dùng ảo, mỗi bậc 5 phút & p95 < 300\,ms, lỗi < 1\%, không rớt SSE \\
+Luồng log từ tác nhân & k6 hoặc \texttt{kafka-\allowbreak producer-\allowbreak perf-test} & 1.000 $\rightarrow$ 10.000 $\rightarrow$ 50.000 dòng/giây & Lag < 30\,giây, không mất bản ghi \\
+MQTT & emqtt-bench & 1.000 $\rightarrow$ 10.000 kết nối, mỗi kết nối 1 thông điệp/giây & Không mất thông điệp QoS~1 \\
+Nạp bộ dữ liệu & Tác vụ Spark batch & Nạp HDFS, BGL trong lúc chạy kịch bản log & Độ trễ luồng thời gian thực không tăng quá 20\% \\
+Đột biến & k6 & Tăng từ 500 lên 5.000 người dùng trong 30\,giây & HPA thêm pod trong 2 phút, lỗi < 5\% trong lúc co giãn \\
+Chịu lỗi & Xóa pod, dừng một broker & Trong lúc tải trung bình & Hệ thống tự phục hồi, không mất sự cố \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Trong suốt quá trình thử, LLM được thay bằng chế độ giả lập (mock) đã có trong mã nguồn để không phát sinh chi phí API và để đo riêng năng lực của hệ thống. Chỉ số được thu bằng Prometheus và Grafana: độ trễ theo phân vị, số yêu cầu mỗi giây, tỷ lệ lỗi, số kết nối SSE, consumer lag, số pod theo thời gian và mức dùng CPU/RAM.
+
+%------------------------------------------------------------------------------
+\subsection{Lộ trình chuyển đổi}
+
+Chuyển đổi được chia thành bốn giai đoạn; mỗi giai đoạn để hệ thống vẫn chạy được và có thể đo được trước khi sang giai đoạn sau.
+\begin{enumerate}
+  \item \textbf{Đóng gói container:} viết Dockerfile và Docker Compose cho backend, PostgreSQL, Redis; thay SQLite bằng PostgreSQL, bus sự kiện và bộ giới hạn tần suất bằng Redis. Chạy 2--3 bản sao sau Nginx để kiểm chứng tính không trạng thái.
+  \item \textbf{Tách đường ghi:} thêm Kafka, tách bộ đọc thành tác nhân, chuyển logic triage thành worker tiêu thụ Kafka; thêm EMQX và tác vụ nạp dữ liệu.
+  \item \textbf{Xử lý luồng:} đưa gom cửa sổ, chống trùng và tiền lọc sang Spark Structured Streaming.
+  \item \textbf{Lên Kubernetes:} triển khai bằng Helm lên EKS, cấu hình HPA, KEDA, Karpenter; chuyển Kafka sang MSK và cơ sở dữ liệu sang RDS; chạy toàn bộ kế hoạch thử tải.
+\end{enumerate}
